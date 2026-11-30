@@ -1786,7 +1786,7 @@ test('customer portal shows linked records and excludes internal modules', async
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Portal de relacionamento' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'AP-101', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Auditoria', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Histórico de atividades', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Abrir chamado', exact: true })).toBeVisible();
   await page.route('**/api/v1/portal/unidades/1/plantas', (route) =>
     route.fulfill({ json: [{ id: modelFixture.id, nome: modelFixture.nome, revisao: 1 }] }),

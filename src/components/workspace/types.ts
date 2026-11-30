@@ -17,7 +17,7 @@ export interface Resource {
   id: string;
   title: string;
   description: string;
-  columns: [string, string, ('money' | 'date' | 'number')?][];
+  columns: [string, string, ('money' | 'date' | 'datetime' | 'number')?][];
   restricted?: boolean;
   adminOnly?: boolean;
 }

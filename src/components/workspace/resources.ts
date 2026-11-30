@@ -250,15 +250,17 @@ export const resources: Resource[] = [
   },
   {
     id: 'auditoria',
-    title: 'Auditoria',
-    description: 'Eventos persistidos da sua empresa. A lista reflete os registros disponíveis.',
+    title: 'Histórico de atividades',
+    description: 'Consulte as ações registradas pelos usuários da sua empresa.',
     restricted: true,
     columns: [
       ['acao', 'Ação'],
       ['entidadeAfetada', 'Entidade'],
       ['entidadeId', 'Registro'],
-      ['usuarioId', 'Usuário (ID)'],
-      ['dataHora', 'Data', 'date'],
+      ['usuarioNome', 'Usuário'],
+      ['usuarioId', 'ID do usuário'],
+      ['dataHora', 'Data e hora', 'datetime'],
+      ['detalhes', 'Detalhes'],
     ],
   },
 ];
@@ -298,5 +300,5 @@ export const navigationGroups = [
     ids: ['financeiro', 'medicoes', 'contratos', 'unidades', 'coberturas', 'garantias'],
   },
   { title: 'Recursos humanos', ids: ['rh'] },
-  { title: 'Administração', ids: ['usuarios', 'acessos', 'auditoria', 'dados', 'integracoes', 'planilhas'] },
+  { title: 'Administração', ids: ['usuarios', 'acessos', 'auditoria', 'dados', 'integracoes'] },
 ];

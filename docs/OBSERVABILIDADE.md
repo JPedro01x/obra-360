@@ -36,6 +36,12 @@ O comando retorna código 1 para falha de prontidão e 2 para URL inválida. A o
 
 ## SQL e trilha de negócio
 
+No Workspace, abra **Administração → Histórico de atividades**. A tela consulta os eventos da empresa, com filtros por ID do usuário, ação e intervalo de datas. O horário aparece no fuso do navegador. Os nomes exibidos são os nomes atuais do cadastro na empresa.
+
+Para demonstrar com MongoDB local, defina `AUDIT_MONGO_PASSWORD` no ambiente e rode `docker compose -f deploy/compose.audit.yml up -d`. Configure `OBRA360_AUDIT_MONGODB_URI` no ambiente privado que inicia o backend, no formato `mongodb://obra360:<senha-codificada>@127.0.0.1:27017/?authSource=admin`. A URI deve usar a senha codificada para URL. O banco padrão é `obra360` e pode ser definido em `OBRA360_AUDIT_MONGODB_DATABASE`. Em produção, configure a URI de uma instância privada com autenticação no ambiente do Compose. Use um banco de projeção exclusivo para cada base SQL.
+
+O backend copia eventos confirmados em lotes para a coleção `historico_atividades`. A consulta usa PostgreSQL quando a URI está vazia ou durante uma falha de conexão. Quando o MongoDB volta, a sincronização retoma em segundo plano e o painel pode levar alguns segundos para refletir novos registros. Ao substituir o banco de projeção por um vazio, pare as instâncias da aplicação, aponte-as para a nova coleção e execute `UPDATE log_auditoria SET projetado_mongodb = FALSE;` antes de reiniciar. O PostgreSQL fornece os registros para reconstrução.
+
 `log_auditoria` fica no banco da aplicação, tem índices por empresa e data e recebe ações explícitas dos fluxos. É diferente dos logs textuais do PostgreSQL e do console da aplicação. Como o código não audita toda leitura, requisição ou falha, use a tabela para as ações que ela efetivamente registra, não para reconstruir toda a atividade. Antes de investigar, limite a consulta à empresa, ao intervalo e às colunas necessárias; evite exportações amplas com dados de RH ou clientes.
 
 O Hibernate está configurado com `show-sql: false`. O Compose não habilita registro de cada comando SQL. Mudanças de configuração SQL para diagnóstico devem ser temporárias, aprovadas pelo operador, limitadas no tempo e avaliadas quanto à exposição de parâmetros e ao custo de armazenamento. Nunca habilite log geral de requisições ou SQL em produção sem testar a redação de valores.

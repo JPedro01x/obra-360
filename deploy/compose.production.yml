@@ -43,6 +43,8 @@ services:
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
       SMTP_SSL: ${SMTP_SSL:-false}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      OBRA360_AUDIT_MONGODB_URI: ${OBRA360_AUDIT_MONGODB_URI:-}
+      OBRA360_AUDIT_MONGODB_DATABASE: ${OBRA360_AUDIT_MONGODB_DATABASE:-obra360}
       SPRING_APPLICATION_JSON: '{"server":{"forward-headers-strategy":"native","tomcat":{"remoteip":{"internal-proxies":"172[.]30[.]86[.]2","protocol-header":"X-Forwarded-Proto"}}}}'
     volumes:
       - documents:/app/data

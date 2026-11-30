@@ -279,7 +279,8 @@ public class ModeladorObraController {
             model.setRevisaoPublicada(publishedRevision);
             if (unitId!=null) publicationEvent(model,"PUBLICADA",auth);
             operation.audit(unitId==null?"OCULTAR_PLANTA":"PUBLICAR_PLANTA","modelo_obra",id,
-                Long.valueOf(auth.getName()));
+                Long.valueOf(auth.getName()), unitId == null ? null :
+                    "{\"unidadeId\":" + unitId + ",\"revisao\":" + publishedRevision + "}");
             em.flush();
         }
         return detail(model);

@@ -18,7 +18,7 @@ type Detail = {
   indicadores: { label: string; value: Value; type: string; note: string }[];
   secoes: Section[];
 };
-type Definition = { title: string; columns: [string, string, ('money' | 'date' | 'number')?][] };
+type Definition = Pick<import('./workspace/types').Resource, 'title' | 'columns'>;
 export type DetailTarget = { resource: string; id: string };
 function display(value: Value | undefined, type = 'text'): string {
   if (value === null || value === undefined || value === '') return 'Não informado';

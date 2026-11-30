@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: obra360-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health/readiness
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: OBRA360_AUDIT_MONGODB_URI
+        sync: false
+      - key: OBRA360_AUDIT_MONGODB_DATABASE
+        value: obra360_demo
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SETUP_ENABLED
+        value: "false"
+      - key: EMAIL_ENABLED
+        value: "false"
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+        value: "5"
+      - key: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
+        value: "0"
+      - key: JAVA_TOOL_OPTIONS
+        value: "-Xmx256m -XX:+ExitOnOutOfMemoryError"

@@ -931,8 +931,23 @@ class WorkspaceSecurityIntegrationTest {
         payload.put("engenheiroResponsavelId",engineer.getId());
         mvc.perform(post("/api/v1/workspace/projetos").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(payload)))
             .andExpect(status().isCreated()).andExpect(jsonPath("$.empresaId").value(admin.getEmpresaId()));
+        em.persist(LogAuditoriaEntity.builder().empresaId(outsider.getEmpresaId()).usuarioId(outsider.getId())
+            .acao("CRIAR_PROJETO").entidadeAfetada("projeto_obra").build());
         mvc.perform(get("/api/v1/workspace/registros/auditoria").header("Authorization",token(admin)))
+            .andExpect(jsonPath("$.total").value(1))
             .andExpect(jsonPath("$.items[0].acao").value("CRIAR_PROJETO"));
+        mvc.perform(get("/api/v1/workspace/registros/auditoria")
+                .param("usuarioId", admin.getId().toString()).param("acao", "CRIAR_PROJETO")
+                .param("inicio", "2000-01-01T00:00:00.000Z")
+                .header("Authorization",token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+            .andExpect(jsonPath("$.items[0].usuarioNome").value(admin.getNome()));
+        mvc.perform(get("/api/v1/workspace/registros/auditoria")
+                .param("usuarioId", outsider.getId().toString()).header("Authorization",token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/api/v1/workspace/registros/auditoria")
+                .param("fim", "2000-01-01T00:00:00.000Z").header("Authorization",token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
     }
     @Test void invalidDatesAndMissingFieldsReturnBadRequest() throws Exception {
         mvc.perform(post("/api/v1/auth/login").contentType("application/json").content("{}" )).andExpect(status().isBadRequest());

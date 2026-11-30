@@ -19,8 +19,11 @@ public class OperacaoService {
     private final MensageriaOrdensService mensageria;
     private Long tenant() { return Objects.requireNonNull(TenantContext.getCurrentTenant()); }
     public void audit(String action,String entity,Long id,Long actor) {
+        audit(action, entity, id, actor, null);
+    }
+    public void audit(String action, String entity, Long id, Long actor, String details) {
         em.persist(LogAuditoriaEntity.builder().empresaId(tenant()).usuarioId(actor).acao(action)
-            .entidadeAfetada(entity).entidadeId(id).build());
+            .entidadeAfetada(entity).entidadeId(id).detalhesJson(details).build());
     }
     private ResponseStatusException invalid(String message) { return new ResponseStatusException(HttpStatus.BAD_REQUEST,message); }
     private ResponseStatusException missing() { return new ResponseStatusException(HttpStatus.NOT_FOUND,"Registro não encontrado nesta empresa."); }
@@ -209,6 +212,8 @@ public class OperacaoService {
             .quantidade(quantity).valorTotal(value).ordemServicoId(orderId).chaveOperacao(key).build();em.persist(movement);
         if(order!=null) em.persist(ConsumoOrdemEntity.builder().ordemServicoId(orderId).itemEstoqueId(stockId)
             .quantidadeUtilizada(quantity).custoTotalInsumo(value).build());
-        audit("MOVIMENTAR_"+type,"movimentacao_estoque",movement.getId(),actor);return movement;
+        audit("MOVIMENTAR_"+type, "movimentacao_estoque", movement.getId(), actor,
+            "{\"materialId\":" + stockId + ",\"quantidade\":" + quantity.toPlainString() + "}");
+        return movement;
     }
 }

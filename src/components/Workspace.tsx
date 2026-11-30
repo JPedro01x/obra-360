@@ -60,7 +60,6 @@ const IfcInspector = React.lazy(() => import('./IntegrationHub').then((m) => ({ 
 const DataQuality = React.lazy(() => import('./DataQuality').then((m) => ({ default: m.DataQuality })));
 const AccountCenter = React.lazy(() => import('./AccountCenter').then((m) => ({ default: m.AccountCenter })));
 const HumanResources = React.lazy(() => import('./HumanResources').then((m) => ({ default: m.HumanResources })));
-const SpreadsheetCadastros = React.lazy(() => import('./SpreadsheetCadastros'));
 const EmployeePortal = React.lazy(() => import('./EmployeePortal').then((m) => ({ default: m.EmployeePortal })));
 const QualityEvidence = React.lazy(() => import('./QualityEvidence').then((m) => ({ default: m.QualityEvidence })));
 const RecordDetails = React.lazy(() => import('./RecordDetails').then((m) => ({ default: m.RecordDetails })));
@@ -125,6 +124,7 @@ function WorkspaceContent() {
   const [revision, setRevision] = useState(0);
   const remoteRevision = useWorkspaceRefresh();
   const [search, setSearch] = useState('');
+  const [auditFilters, setAuditFilters] = useState('');
   const [collapsedRecords, setCollapsedRecords] = useState<Record<string, boolean>>({});
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [creating, setCreating] = useState(false);
@@ -245,7 +245,6 @@ function WorkspaceContent() {
         'integracoes',
         'ifc',
         'rh',
-        'planilhas',
         'modelador',
         'dados',
         'conta',
@@ -264,7 +263,8 @@ function WorkspaceContent() {
     setLoading(true);
     setError('');
     setData(null);
-    requestApi<Page>(`/v1/workspace/registros/${active}?page=${page}&size=25`, {
+    const filters = active === 'auditoria' && auditFilters ? `&${auditFilters}` : '';
+    requestApi<Page>(`/v1/workspace/registros/${active}?page=${page}&size=25${filters}`, {
       signal: controller.signal,
     })
       .then((result) => {
@@ -283,7 +283,7 @@ function WorkspaceContent() {
       current = false;
       controller.abort();
     };
-  }, [session, active, page, revision]);
+  }, [session, active, page, revision, auditFilters]);
 
   async function login(event: React.FormEvent) {
     event.preventDefault();
@@ -556,8 +556,6 @@ function WorkspaceContent() {
     links.set('dados', { title: 'Qualidade dos dados', icon: Database });
   if (['SUPER_ADMIN', 'RH'].includes(session.perfil))
     links.set('rh', { title: 'Recursos humanos', icon: Building2 });
-  if (['SUPER_ADMIN', 'RH', 'GERENTE_OBRA', 'INCORPORADOR'].includes(session.perfil))
-    links.set('planilhas', { title: 'Importar e exportar planilhas', icon: FileText });
   if (session.perfil === 'COLABORADOR')
     links.set('colaborador', { title: 'Meu cadastro', icon: Building2 });
   if (internal.includes(session.perfil) || session.perfil === 'COLABORADOR')
@@ -565,7 +563,7 @@ function WorkspaceContent() {
   if (['SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','FINANCEIRO','INCORPORADOR','AUDITOR'].includes(session.perfil))
     links.set('medicoes', { title: 'Medições físico-financeiras', icon: Building2 });
   const currentPage =
-    !['conta', 'notificacoes', 'planilhas', 'chat'].includes(active) && session.perfil === 'RH'
+    !['conta', 'notificacoes', 'chat'].includes(active) && session.perfil === 'RH'
       ? 'rh'
       : !['conta', 'notificacoes', 'chat'].includes(active) && session.perfil === 'COLABORADOR'
         ? 'colaborador'
@@ -630,6 +628,7 @@ function WorkspaceContent() {
                           if (!setActive(id)) return;
                           setPage(0);
                           setSearch('');
+                          setAuditFilters('');
                           setNotice('');
                         }}
                       >
@@ -717,8 +716,6 @@ function WorkspaceContent() {
             <PhysicalMeasurementWorkspace role={session.perfil} />
           ) : active === 'notasfiscais' ? (
             <NfeManagementWorkspace role={session.perfil} />
-          ) : active === 'planilhas' ? (
-            <SpreadsheetCadastros role={session.perfil} />
           ) : session.perfil === 'COLABORADOR' ? (
             <EmployeePortal />
           ) : session.perfil === 'RH' || (active === 'rh' && session.perfil === 'SUPER_ADMIN') ? (
@@ -826,6 +823,45 @@ function WorkspaceContent() {
                 </div>
               )}
               <section className="ws-table-card">
+                {active === 'auditoria' && (
+                  <form className="ws-table-toolbar ws-audit-filters" onSubmit={(event) => {
+                    event.preventDefault();
+                    const form = new FormData(event.currentTarget);
+                    const query = new URLSearchParams();
+                    const usuario = String(form.get('usuarioId') || '').trim();
+                    const acao = String(form.get('acao') || '').trim().toUpperCase().replace(/\s+/g, '_');
+                    const inicio = String(form.get('inicio') || '');
+                    const fim = String(form.get('fim') || '');
+                    if (usuario) query.set('usuarioId', usuario);
+                    if (acao) query.set('acao', acao);
+                    if (inicio) query.set('inicio', new Date(`${inicio}T00:00:00`).toISOString());
+                    if (fim) {
+                      const end = new Date(`${fim}T00:00:00`);
+                      end.setDate(end.getDate() + 1);
+                      query.set('fim', end.toISOString());
+                    }
+                    setPage(0);
+                    setAuditFilters(query.toString());
+                  }}>
+                    <label>Usuário (ID)<input name="usuarioId" inputMode="numeric" pattern="[0-9]+" /></label>
+                    <label>Ação<input name="acao" list="audit-actions" maxLength={50} /></label>
+                    <datalist id="audit-actions">
+                      <option value="APROVAR_COMPRA_GESTAO" />
+                      <option value="APROVAR_COMPRA_FINANCEIRO" />
+                      <option value="MOVIMENTAR_ENTRADA" />
+                      <option value="MOVIMENTAR_SAIDA" />
+                      <option value="MOVIMENTAR_CONSUMO_OS" />
+                      <option value="PUBLICAR_PLANTA" />
+                    </datalist>
+                    <label>De<input name="inicio" type="date" /></label>
+                    <label>Até<input name="fim" type="date" /></label>
+                    <button type="submit" className="ws-primary">Filtrar</button>
+                    <button type="reset" className="ws-secondary" onClick={() => {
+                      setPage(0);
+                      setAuditFilters('');
+                    }}>Limpar</button>
+                  </form>
+                )}
                 <div className="ws-table-toolbar">
                   <div className="ws-table-heading">
                     <h2 id="workspace-records-heading">Todos os registros</h2>

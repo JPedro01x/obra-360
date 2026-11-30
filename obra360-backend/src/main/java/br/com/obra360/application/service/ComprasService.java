@@ -71,7 +71,9 @@ public class ComprasService {
             r.setAprovadorFinanceiroId(actor);
         }
         if(r.getAprovadorGestaoId()!=null && r.getAprovadorFinanceiroId()!=null) r.setStatus("APROVADO");
-        operations.audit("APROVAR_COMPRA_"+level,"requisicao_compra",id,actor);return r;
+        operations.audit("APROVAR_COMPRA_"+level, "requisicao_compra", id, actor,
+            "{\"materialId\":" + r.getItemEstoqueId() + ",\"quantidade\":" + r.getQuantidade().toPlainString() + "}");
+        return r;
     }
     public RequisicaoCompraEntity issue(Long id,Long actor) {
         var r=find(id);state(r,"APROVADO");r.setNumeroPedido("PC-"+r.getEmpresaId()+"-"+id);r.setStatus("PEDIDO");

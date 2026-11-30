@@ -2,12 +2,14 @@ package br.com.obra360.domain.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.ColumnDefault;
 import java.time.OffsetDateTime;
 
 @Entity
 @Table(name = "log_auditoria", indexes = {
     @Index(name = "idx_auditoria_empresa", columnList = "empresa_id"),
-    @Index(name = "idx_auditoria_data", columnList = "data_hora")
+    @Index(name = "idx_auditoria_data", columnList = "data_hora"),
+    @Index(name = "idx_auditoria_projecao", columnList = "projetado_mongodb, id")
 })
 @Getter
 @Setter
@@ -43,6 +45,10 @@ public class LogAuditoriaEntity {
 
     @Column(name = "data_hora", nullable = false, updatable = false)
     private OffsetDateTime dataHora;
+
+    @Column(name = "projetado_mongodb", nullable = false)
+    @ColumnDefault("false")
+    private boolean projetadoMongodb;
 
     @PrePersist
     public void prePersist() {

@@ -1,12 +1,14 @@
 package br.com.obra360.infrastructure.web.controller;
 
 import br.com.obra360.domain.entity.*;
+import br.com.obra360.application.service.HistoricoAtividadesService;
 import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.persistence.EntityManager;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanWrapperImpl;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.*;
 
 /** Database-backed operations. No fixtures or cross-organization queries. */
@@ -28,6 +31,7 @@ public class WorkspaceController {
     private final br.com.obra360.application.service.LicencaService licenca;
     private final br.com.obra360.application.service.PlanningDates dates;
     private final br.com.obra360.application.service.DetalhesCadastroService details;
+    private final HistoricoAtividadesService history;
     private static final String PROJECT_SCOPE = "e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)";
     private static final Map<String, String> QUERIES = Map.ofEntries(
         Map.entry("acessos", "from AcessoExternoEntity e where e.empresaId = :tenant"),
@@ -189,11 +193,23 @@ public class WorkspaceController {
 
     @GetMapping("/registros/{resource:^(?!projetos$).+}")
     public Map<String, Object> list(@PathVariable String resource, @RequestParam(defaultValue = "0") int page,
-                                    @RequestParam(defaultValue = "25") int size, Authentication auth) {
+                                    @RequestParam(defaultValue = "25") int size,
+                                    @RequestParam(required = false) Long usuarioId,
+                                    @RequestParam(required = false) String acao,
+                                    @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime inicio,
+                                    @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime fim,
+                                    Authentication auth) {
         checkResource(resource, auth);
         if (page < 0 || page > 1000000 || size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         String query = QUERIES.get(resource);
         Long tenant = TenantContext.getCurrentTenant();
+        if (resource.equals("auditoria")) {
+            if ((usuarioId != null && usuarioId < 1) || (acao != null && acao.length() > 50)
+                || (inicio != null && fim != null && !inicio.isBefore(fim))) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Filtros de auditoria inválidos.");
+            }
+            return history.list(tenant, new HistoricoAtividadesService.Filter(usuarioId, acao, inicio, fim), page, size);
+        }
         var rows = em.createQuery("select e " + query + " order by e.id desc")
             .setParameter("tenant", tenant).setFirstResult(page * size).setMaxResults(size).getResultList();
         Long total = em.createQuery("select count(e) " + query, Long.class).setParameter("tenant", tenant).getSingleResult();

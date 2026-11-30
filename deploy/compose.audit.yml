@@ -1,0 +1,15 @@
+name: obra360-audit
+
+services:
+  mongodb:
+    image: mongo:8.0
+    ports:
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: obra360
+      MONGO_INITDB_ROOT_PASSWORD: ${AUDIT_MONGO_PASSWORD:?configure AUDIT_MONGO_PASSWORD}
+    volumes:
+      - audit_mongodb:/data/db
+
+volumes:
+  audit_mongodb:
