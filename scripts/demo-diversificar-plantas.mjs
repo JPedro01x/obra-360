@@ -6,20 +6,29 @@ import { loadProjectEnv } from './load-env.mjs';
 import { readCredentials } from './homologacao-credentials.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const statePath=path.join(root,'obra360-backend/data/demonstracao/empresa.json');
+const statePath=path.join(root,'obra360-backend/data/demonstracao-empresa.json');
 const state=JSON.parse(await readFile(statePath,'utf8'));
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza'}).format(new Date());
 const endDate=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza'}).format(new Date(Date.now()+365*86400000));
 const env=await loadProjectEnv(root);
-const base='http://127.0.0.1:8081/api/v1';
+const base=process.env.OBRA360_DEMO_API_BASE||'http://127.0.0.1:8081/api/v1';
 const credentials=await readCredentials(root,env.OBRA360_DEMO_PRIVATE_FILE||'ACESSO-DEMONSTRACAO.local');
 const admin=credentials.contas.find(c=>c.chave==='admin');
 assert(admin,'Conta administrativa demonstrativa não encontrada.');
-const login=await fetch(`${base}/auth/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:admin.email,senha:admin.senha})});
+async function localFetch(url,options){
+  for(let attempt=0;attempt<3;attempt++){
+    const response=await fetch(url,{...options,signal:AbortSignal.timeout(45000)});
+    if(response.status!==429||attempt===2)return response;
+    const seconds=Math.min(60,Math.max(1,Number(response.headers.get('retry-after'))||2));
+    console.log(`Limite local de requisicoes: aguardando ${seconds}s antes de tentar novamente.`);
+    await new Promise(resolve=>setTimeout(resolve,seconds*1000));
+  }
+}
+const login=await localFetch(`${base}/auth/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:admin.email,senha:admin.senha})});
 assert(login.ok,`Login administrativo HTTP ${login.status}.`);
 const token=(await login.json()).token;
 async function api(route,method='GET',body){
-  const response=await fetch(base+route,{method,headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(30000)});
+  const response=await localFetch(base+route,{method,headers:{Authorization:`Bearer ${token}`,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
   const text=await response.text();
   assert(response.ok,`${method} ${route}: HTTP ${response.status} ${text.slice(0,250)}`);
   return response.status===204||!text?null:JSON.parse(text);

@@ -10,7 +10,7 @@ import { readCredentials, writeCredentials } from './homologacao-credentials.mjs
 const root = fileURLToPath(new URL('../', import.meta.url));
 const file = path.join(root, 'obra360-backend/data/demonstracao-empresa.json');
 const privateFile = 'ACESSO-DEMONSTRACAO.local';
-const base = 'http://127.0.0.1:8080/api/v1';
+const base = process.env.OBRA360_DEMO_API_BASE || 'http://127.0.0.1:8080/api/v1';
 const mode = process.argv[2];
 assert(['--provisionar', '--popular', '--verificar'].includes(mode) && process.argv.length === 3,
   'Use --provisionar (API parada), --popular ou --verificar. Apenas demonstração local.');
@@ -90,8 +90,10 @@ async function api(route, method = 'GET', body, actor = 'admin') {
   const text=await response.text();return text?JSON.parse(text):null;
 }
 const session = await api('/workspace/sessao');
-assert(session.empresa.id === state.empresaId && session.empresa.ambienteDados === 'HOMOLOGACAO' &&
-  session.empresa.nomeFantasia === credentials.empresa, 'A API não está na empresa fictícia esperada. Nenhum dado será criado.');
+assert(session.empresa.ambienteDados === 'HOMOLOGACAO' && session.empresa.nomeFantasia === credentials.empresa,
+  'A API não está na empresa fictícia esperada. Nenhum dado será criado.');
+if (!state.empresaId && mode === '--popular') { state.empresaId = session.empresa.id; await persist(); }
+assert(session.empresa.id === state.empresaId, 'O identificador da empresa não corresponde ao estado salvo. Nenhum dado será criado.');
 async function step(key, route, body, method = 'POST', actor = 'admin') {
   if (state.registros[key]) return state.registros[key];
   const result = (await api(route, method, body, actor)) || { concluido: true };
@@ -223,7 +225,10 @@ if (mode === '--popular') {
     for(const role of ['CORRETOR','INVESTIDOR','FORNECEDOR','LOCADOR_MAQUINAS']) {
       const binding=await step(`acesso_${role}_${p}`,'/workspace/acessos',{usuarioId:state.registros[role].id,projetoObraId:project.id,
         ...(['FORNECEDOR','LOCADOR_MAQUINAS'].includes(role)?{fornecedorB2bId:suppliers[role==='FORNECEDOR'?p:10+p%2].id}:{})});
-      if(['FORNECEDOR','LOCADOR_MAQUINAS'].includes(role))await step(`portal_proposta_${role}_${p}`,'/portal/propostas',{acessoId:binding.id,valor:role==='FORNECEDOR'?18000:8500,prazoDias:role==='FORNECEDOR'?5:2},'POST',role);
+      if(['FORNECEDOR','LOCADOR_MAQUINAS'].includes(role)) {
+        const request=await step(`portal_requisicao_${role}_${p}`,'/workspace/compras',{itemEstoqueId:items[role==='FORNECEDOR'?0:1].id,quantidade:role==='FORNECEDOR'?30:12,justificativa:`Cotacao de parceiro ${role.toLowerCase()} — demonstracao.`});
+        await step(`portal_proposta_${role}_${p}`,'/portal/propostas',{acessoId:binding.id,requisicaoId:request.id,valor:role==='FORNECEDOR'?18000:8500,prazoDias:role==='FORNECEDOR'?5:2},'POST',role);
+      }
     }
     if(p%2===0) {
       if(!state.registros[`reserva_${p}`]) {
@@ -261,12 +266,12 @@ if (mode === '--popular') {
 const counts = {};
 for(const resource of ['projetos','equipes','contratos','estoque','ordens','compras','documentos','unidades','garantias','cronograma','usuarios']) counts[resource]=(await all(resource)).length;
 for(const resource of ['funcionarios','ponto','beneficios','treinamentos','folhas','lancamentos']) counts[`rh_${resource}`]=(await all(resource,true)).length;
-const expected={projetos:6,equipes:18,contratos:18,estoque:60,ordens:72,compras:18,documentos:12,unidades:12,rh_funcionarios:48,rh_ponto:240,rh_beneficios:48,rh_treinamentos:48,rh_folhas:1,rh_lancamentos:96};
+ const expected={projetos:6,equipes:18,contratos:18,estoque:60,ordens:72,compras:30,documentos:12,unidades:12,rh_funcionarios:48,rh_ponto:240,rh_beneficios:48,rh_treinamentos:48,rh_folhas:1,rh_lancamentos:96};
 for(const [name,total] of Object.entries(expected))assert.equal(counts[name],total,`Contagem divergente: ${name}.`);
 const orderStates={};for(const row of await all('ordens'))orderStates[row.statusOs]=(orderStates[row.statusOs]||0)+1;
 assert.deepEqual(orderStates,{CONCLUIDO:24,EM_ANDAMENTO:24,ABERTO:24});
 const purchaseStates={};for(const row of await all('compras'))purchaseStates[row.status]=(purchaseStates[row.status]||0)+1;
-assert.equal(purchaseStates.RECEBIDO,6);assert.equal(purchaseStates.PEDIDO,6);assert.equal(purchaseStates.APROVACAO,6);
+assert.equal(purchaseStates.RECEBIDO,6);assert.equal(purchaseStates.PEDIDO,6);assert.equal(purchaseStates.APROVACAO,6);assert.equal(purchaseStates.COTACAO,12);
 const unitStates={};for(const u of await all('unidades'))unitStates[u.statusVenda]=(unitStates[u.statusVenda]||0)+1;assert.equal(unitStates.VENDIDO,6);assert.equal(unitStates.RESERVADO,3);assert.equal(unitStates.DISPONIVEL,3);
 const payrolls=await all('folhas',true);assert.equal(payrolls[0].situacao,'PAGA');
 const stock=await all('estoque');
