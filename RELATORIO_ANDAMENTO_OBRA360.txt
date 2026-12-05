@@ -1,0 +1,66 @@
+RELATORIO DE ANDAMENTO DO PROJETO OBRA360
+Data: 05/12/2026
+
+1. OBJETIVO E ESCOPO
+Este arquivo resume o estado conhecido do Obra360, as alteracoes recentes no codigo, as verificacoes executadas e os pontos ainda pendentes. O sistema e uma plataforma corporativa de gestao de obras, preparada para atender varias empresas e diferentes perfis de acesso.
+
+O resumo combina o historico desta conversa, a leitura da documentacao do repositorio e os testes realizados nesta maquina. Itens pedidos ou trabalhados em etapas anteriores nao foram todos revalidados nesta rodada.
+
+2. TECNOLOGIAS E ESTRUTURA CONHECIDAS
+- Interface: React, TypeScript e Vite.
+- API: Java 21 e Spring Boot.
+- Persistencia local: H2, incluindo uma base de demonstracao em arquivo.
+- Persistencia pretendida para a implantacao: PostgreSQL/Neon; MongoDB aparece como armazenamento complementar de auditoria em configuracoes discutidas anteriormente.
+- Evolucao do esquema: Flyway. A ultima bateria de testes aplicou 45 migracoes em um H2 isolado, ate a versao V45.
+- Recursos trabalhados ao longo do projeto: autenticacao e autorizacao por perfis, isolamento por empresa, SSE para avisos de atualizacao, operacao de projetos, RH, compras, documentos e modelador 2D/3D/BIM.
+
+3. ALTERACOES DE CODIGO MAIS RECENTES
+3.1 Tratamento de metodo HTTP nao permitido
+Arquivo: obra360-backend/src/main/java/br/com/obra360/infrastructure/web/exception/GlobalExceptionHandler.java
+Foi adicionado tratamento especifico para HttpRequestMethodNotSupportedException. Uma chamada a um metodo sem rota agora recebe HTTP 405 (Metodo nao permitido), uma resposta Problem Details e o cabecalho Allow com os metodos aceitos. Antes, esse caso caia no tratador generico e aparecia como HTTP 500, erro interno.
+
+3.2 Testes de arquivamento de projetos
+Arquivo: obra360-backend/src/test/java/br/com/obra360/infrastructure/security/WorkspaceSecurityIntegrationTest.java
+O teste antigo que esperava exclusao fisica foi substituido por verificacoes de arquivamento e restauracao. Os cenarios conferem permissao, isolamento entre empresas, confirmacao do nome, persistencia do estado e trilha de auditoria. Um teste adicional confirma que o DELETE legado responde 405 e preserva o projeto.
+
+3.3 Resultado da verificacao
+Comando executado no backend:
+mvn -o "-Dtest=WorkspaceSecurityIntegrationTest#projectArchiveRequiresPermissionTenantAndExactConfirmationAndCanBeRestored+legacyProjectDeleteReturnsMethodNotAllowedWithoutRemovingRecord" test
+Resultado: 2 testes executados, 0 falhas, 0 erros. As 45 migracoes Flyway foram aplicadas no banco H2 de teste.
+
+Nao foi executada a suite completa do sistema nesta rodada. Nao houve commit porque esta copia da pasta nao possui metadados Git.
+
+4. ESTADO DO DESENVOLVIMENTO
+Conforme o historico do trabalho, foram desenvolvidos ou preparados anteriormente recursos como cadastro e configuracao de projetos, equipes e responsaveis; papeis e permissoes; importacao/exportacao de planilhas; avisos em tempo real; arquivamento reversivel; portal para clientes; e fluxos de plantas, IFC e visualizacao 3D. Esses recursos precisam de uma nova rodada de teste funcional completa antes de serem considerados aprovados para uso real.
+
+Verificacoes anteriores registradas nesta conversa:
+- Typecheck do frontend passou.
+- Testes de prontidao do piloto: 6 passaram.
+- Testes da politica de entrega: 17 passaram.
+- Parser de eventos SSE: 2 passaram.
+- Testes selecionados do backend: 14 unitarios e 9 de integracao passaram.
+- Duas verificacoes BIM de navegador nao iniciaram porque o Edge automatizado encerrou; o teste puro de conversao de unidades IFC passou.
+- O build de producao do frontend ficou parado no estagio "vite ... transforming..." e foi interrompido. Ainda nao ha resultado de build aprovado.
+
+5. AMBIENTE DE PRODUCAO
+O historico mostra um servico web no Render e um projeto/branch PostgreSQL no Neon. A documentacao do repositorio inclui configuracoes e instrucoes de producao com PostgreSQL, Docker Compose e proxy HTTPS. Ter configuracao ou servico criado nao comprova, por si so, que o produto esta operacional e pronto para clientes.
+
+Durante a verificacao mais recente, a pagina publicada do Render permaneceu na tela "Application Loading / Service waking up". A tela de logs consultada nao mostrou entradas novas. Assim, nesta rodada nao foi possivel confirmar login, navegacao autenticada, leitura/gravação no Neon ou funcionamento ponta a ponta do ambiente publicado. A exibicao pode decorrer do tempo para acordar a instancia gratuita; nao e prova isolada de indisponibilidade permanente.
+
+Tambem foi tentada a demonstracao local isolada na porta 3001, mas a API nao iniciou. O script scripts/start-demo-isolated.mjs passa os argumentos --server.address e --server.port juntos, separados por virgula, como um unico argumento. O Spring interpretou "127.0.0.1,--server.port=8081" como o endereco e falhou com UnknownHostException. O script de inicializacao precisa ser corrigido e novamente validado antes de usar esse caminho para testes manuais.
+
+Estado: implantacao e operacao real em producao ainda nao foram confirmadas nesta sessao. Nao foram alterados dados do Neon ou MongoDB, nem publicados novos deploys.
+
+6. PENDENCIAS PRIORITARIAS
+1. Corrigir o argumento de inicializacao da demonstracao local e confirmar que frontend e API sobem nas portas esperadas.
+2. Resolver a demora/bloqueio observado no build Vite e obter um build de producao concluido.
+3. Repetir a navegacao real como superadmin em ambiente local isolado ou homologacao; verificar login, dashboard, projetos, equipes, cronograma, ordens de servico, documentos, modelador e integracoes.
+4. Verificar que os dados da aplicacao publicada sao lidos e gravados no banco Neon correto, usando evidencias de health check e operacoes de teste controladas.
+5. Confirmar configuracao e monitoramento de HTTPS, segredos, backup e restauracao, migracoes, logs e alertas no ambiente de destino.
+6. Executar a suite completa e os testes de navegador BIM quando o navegador automatizado e o ambiente local estiverem disponiveis.
+
+7. LIMITES DESTA AVALIACAO
+Este relatorio nao certifica prontidao para producao, seguranca, conformidade legal, desempenho sob carga ou funcionamento de todas as telas. Ele documenta os testes efetivamente observados e separa esses resultados de itens historicos que ainda precisam de nova validacao.
+
+Fim do relatorio.
+

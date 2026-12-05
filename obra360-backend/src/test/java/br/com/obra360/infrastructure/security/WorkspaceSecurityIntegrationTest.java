@@ -230,16 +230,26 @@ class WorkspaceSecurityIntegrationTest {
             .andExpect(jsonPath("$.secoes[?(@.key=='equipes')].page",contains(1)));
         mvc.perform(get("/api/v1/workspace/detalhes/projetos/"+flow.get("project")+"?page=-1").header("Authorization",token(admin))).andExpect(status().isBadRequest());
     }
-    @Test void deletionRequiresPermissionTenantAndExactConfirmation() throws Exception {
-        Long id=ownProject();String path="/api/v1/workspace/projetos/"+id;
-        mvc.perform(delete(path).header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\"}")).andExpect(status().isForbidden());
+    @Test void projectArchiveRequiresPermissionTenantAndExactConfirmationAndCanBeRestored() throws Exception {
+        Long id=ownProject();String path="/api/v1/workspace/projetos/"+id+"/arquivamento";
+        mvc.perform(patch(path).header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":true}")).andExpect(status().isForbidden());
         var foreignAdmin=user(outsider.getEmpresaId(),"foreign-admin@test.invalid","SUPER_ADMIN");
-        mvc.perform(delete(path).header("Authorization",token(foreignAdmin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\"}")).andExpect(status().isNotFound());
-        mvc.perform(delete(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Nome incorreto\"}")).andExpect(status().isConflict());
-        mvc.perform(delete(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\"}")).andExpect(status().isNoContent());
-        org.junit.jupiter.api.Assertions.assertNull(em.find(ProjetoObraEntity.class,id));
-        org.junit.jupiter.api.Assertions.assertEquals(1L,em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='EXCLUIR_PROJETO'",Long.class).getSingleResult());
-        mvc.perform(delete(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\"}")).andExpect(status().isNotFound());
+        mvc.perform(patch(path).header("Authorization",token(foreignAdmin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":true}")).andExpect(status().isNotFound());
+        mvc.perform(patch(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Nome incorreto\",\"arquivado\":true}")).andExpect(status().isConflict());
+        mvc.perform(patch(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":true}")).andExpect(status().isNoContent());
+        em.flush();em.clear();org.junit.jupiter.api.Assertions.assertTrue(em.find(ProjetoObraEntity.class,id).isArquivado());
+        org.junit.jupiter.api.Assertions.assertEquals(1L,em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='ARQUIVAR_PROJETO'",Long.class).getSingleResult());
+        mvc.perform(patch(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":false}")).andExpect(status().isNoContent());
+        em.flush();em.clear();org.junit.jupiter.api.Assertions.assertFalse(em.find(ProjetoObraEntity.class,id).isArquivado());
+        org.junit.jupiter.api.Assertions.assertEquals(1L,em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='RESTAURAR_PROJETO'",Long.class).getSingleResult());
+    }
+    @Test void legacyProjectDeleteReturnsMethodNotAllowedWithoutRemovingRecord() throws Exception {
+        Long id=ownProject();
+        mvc.perform(delete("/api/v1/workspace/projetos/"+id).header("Authorization",token(admin)))
+            .andExpect(status().isMethodNotAllowed()).andExpect(jsonPath("$.status").value(405))
+            .andExpect(header().string("Allow",org.hamcrest.Matchers.containsString("PUT")))
+            .andExpect(header().string("Allow",org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("DELETE"))));
+        em.clear();org.junit.jupiter.api.Assertions.assertNotNull(em.find(ProjetoObraEntity.class,id));
     }
     @Test void unusedSupplierAndTeamCanBeDeletedByTheirAllowedRoles() throws Exception {
         Long supplier=create("/fornecedores",Map.of("cnpj","12345678000190","razaoSocial","Fornecedor vazio","categoriaFornecimento","INSUMOS")).get("id").asLong();
