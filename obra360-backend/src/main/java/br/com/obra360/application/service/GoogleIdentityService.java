@@ -33,14 +33,45 @@ public class GoogleIdentityService {
         }catch(JwtException ex){throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Identidade Google inválida.");}
     }
     @Transactional public Map<String,String> login(String credential,String nonce){
-        Jwt identity=verify(credential,nonce);var found=em.createQuery("select u from UsuarioEntity u where u.googleSubject=:s",UsuarioEntity.class).setParameter("s",identity.getSubject()).getResultList();
-        if(found.isEmpty())throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Entre com sua senha e vincule a conta Google antes de usar este acesso.");
-        var user=found.get(0);if(!Boolean.TRUE.equals(user.getAtivo())||(user.getBloqueadoAte()!=null&&user.getBloqueadoAte().isAfter(java.time.OffsetDateTime.now())))throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        Jwt identity = verify(credential, nonce);
+        String subject = identity.getSubject();
+        var linked = em.createQuery("select u from UsuarioEntity u where u.googleSubject = :subject", UsuarioEntity.class)
+            .setParameter("subject", subject).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
+        UsuarioEntity user = linked.isEmpty() ? authorizedGmail(identity) : linked.get(0);
+        if (!Boolean.TRUE.equals(user.getAtivo()) ||
+                (user.getBloqueadoAte() != null && user.getBloqueadoAte().isAfter(java.time.OffsetDateTime.now()))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        if (user.getGoogleSubject() == null) bind(user, subject);
         return Map.of("token",tokens.issue(user));
     }
+    private UsuarioEntity authorizedGmail(Jwt identity) {
+        String email = identity.getClaimAsString("email");
+        if (email != null && email.toLowerCase(Locale.ROOT).endsWith("@gmail.com")) {
+            var candidates = em.createQuery("select u from UsuarioEntity u where lower(u.email) = :email", UsuarioEntity.class)
+                .setParameter("email", email.toLowerCase(Locale.ROOT))
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList();
+            if (candidates.size() == 1) {
+                UsuarioEntity user = candidates.get(0);
+                if (identity.getSubject().equals(user.getGoogleSubject()) ||
+                        (user.getGoogleSubject() == null && user.isGoogleLoginAutorizado())) return user;
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Acesso pelo Google não autorizado para esta conta.");
+    }
+
     @Transactional public void link(Long userId,String credential,String nonce){
         Jwt identity=verify(credential,nonce);var user=em.find(UsuarioEntity.class,userId,LockModeType.PESSIMISTIC_WRITE);
-        if(!user.getEmail().equalsIgnoreCase(identity.getClaimAsString("email")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Use a conta Google com o mesmo e-mail do seu cadastro.");user.setGoogleSubject(identity.getSubject());
-        em.persist(LogAuditoriaEntity.builder().empresaId(user.getEmpresaId()).usuarioId(userId).acao("VINCULAR_GOOGLE").entidadeAfetada("usuario").entidadeId(userId).build());
+        if(!user.getEmail().equalsIgnoreCase(identity.getClaimAsString("email")))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Use a conta Google com o mesmo e-mail do seu cadastro.");
+        if (user.getGoogleSubject() != null && !user.getGoogleSubject().equals(identity.getSubject()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Este cadastro já está vinculado a outra identidade Google.");
+        if (user.getGoogleSubject() == null) bind(user, identity.getSubject());
+    }
+
+    private void bind(UsuarioEntity user, String subject) {
+        user.setGoogleSubject(subject);
+        user.setGoogleLoginAutorizado(false);
+        em.persist(LogAuditoriaEntity.builder().empresaId(user.getEmpresaId()).usuarioId(user.getId())
+            .acao("VINCULAR_GOOGLE").entidadeAfetada("usuario").entidadeId(user.getId()).build());
     }
 }

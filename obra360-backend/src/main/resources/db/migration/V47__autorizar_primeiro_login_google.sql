@@ -1,0 +1,1 @@
+ALTER TABLE usuario ADD COLUMN google_login_autorizado BOOLEAN NOT NULL DEFAULT FALSE;

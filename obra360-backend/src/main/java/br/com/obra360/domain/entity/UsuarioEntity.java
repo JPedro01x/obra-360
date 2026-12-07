@@ -27,6 +27,9 @@ public class UsuarioEntity {
     @com.fasterxml.jackson.annotation.JsonProperty(access=com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     private String googleSubject;
 
+    @Column(name = "google_login_autorizado", nullable = false)
+    private boolean googleLoginAutorizado;
+
     @Column(name="versao_credencial",nullable=false,columnDefinition="BIGINT DEFAULT 0")
     private long versaoCredencial;
 
