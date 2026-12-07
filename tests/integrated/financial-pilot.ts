@@ -138,7 +138,14 @@ export async function financialPilot(page: Page, request: APIRequestContext, inf
     .getByRole('button', { name: 'Registrar baixa', exact: true })
     .click();
   await page.getByLabel('Valor da baixa (R$)', { exact: true }).fill('40');
-  await page.getByLabel('Data efetiva', { exact: true }).fill(localCalendarDate());
+  // FinanceiroObraService validates the effective date in São Paulo.
+  const effectiveDate = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  await page.getByLabel('Data efetiva', { exact: true }).fill(effectiveDate);
   await page.getByLabel('Conta bancária ou caixa', { exact: true }).fill('BANCO-PILOTO');
   await page
     .getByLabel('Comprovante ou observação', { exact: true })
@@ -152,7 +159,7 @@ export async function financialPilot(page: Page, request: APIRequestContext, inf
   await page
     .getByLabel('Conteúdo do extrato', { exact: true })
     .fill(
-      `identificador;data;descricao;valor\nPILOTO-1;${localCalendarDate()};Pagamento ficticio;-40\n`,
+      `identificador;data;descricao;valor\nPILOTO-1;${effectiveDate};Pagamento ficticio;-40\n`,
     );
   await page.getByRole('button', { name: 'Importar movimentos', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
