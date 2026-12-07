@@ -52,6 +52,21 @@ public class DocumentoOperacionalController {
             .nomeArquivo(original).urlArmazenamento(key).hashArquivoSha256(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))).versao(version).build();
         em.persist(doc);operation.audit("ENVIAR_DOCUMENTO","documento_projeto",doc.getId(),Long.valueOf(a.getName()));return doc;
     }
+    @PostMapping("/{id}/arquivar")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ARQUITETO')")
+    public void archive(@PathVariable Long id, @RequestBody ExclusaoCadastroController.Confirmation confirmation, Authentication auth) {
+        var document = em.find(DocumentoProjetoEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (document == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        operation.project(document.getProjetoObraId());
+        if (!document.getTitulo().equals(confirmation.confirmacao()))
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Confirme o título do documento.");
+        if (document.isArquivado()) return;
+        document.setArquivado(true);
+        operation.audit("ARQUIVAR_DOCUMENTO", "documento_projeto", id, Long.valueOf(auth.getName()));
+    }
+
     @GetMapping("/{id}/arquivo") @Transactional(readOnly=true)
     public ResponseEntity<org.springframework.core.io.ByteArrayResource> download(@PathVariable Long id) throws Exception {
         var doc=em.find(DocumentoProjetoEntity.class,id);if(doc==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);

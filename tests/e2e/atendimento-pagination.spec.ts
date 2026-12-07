@@ -5,6 +5,7 @@ test('ticket pager resets filters and ignores an older pending page', async ({ p
  await page.route('**/api/**', async route => {
    const path = new URL(route.request().url()).pathname;
    if(path.endsWith('/sessao')) return route.fulfill({json:{nome:'Teste',email:'teste@test.invalid',perfil:'ENGENHEIRO',empresa:{nomeFantasia:'Empresa',razaoSocial:'Empresa',cnpj:'0'}}});
+   if(path.endsWith('/privacidade/preferencias')) return route.fulfill({json:{aceitou:true,marketing:false,versao:'2026-12-06'}});
    if(path.endsWith('/instalacao')) return route.fulfill({json:{necessaria:false}});
    if(path.endsWith('/configuracao')) return route.fulfill({json:{googleClientId:'',emailRecovery:false}});
    if(path.endsWith('/minhas-sessoes')) return route.fulfill({json:[]});
@@ -35,6 +36,7 @@ async function fixture(page: import('@playwright/test').Page, role: string) {
  await page.route('**/api/**', route => {
   const path=new URL(route.request().url()).pathname;
   if(path.endsWith('/sessao'))return route.fulfill({json:{nome:'Teste',email:'teste@test.invalid',perfil:role,empresa:{nomeFantasia:'Empresa',razaoSocial:'Empresa',cnpj:'0'}}});
+  if(path.endsWith('/privacidade/preferencias')) return route.fulfill({json:{aceitou:true,marketing:false,versao:'2026-12-06'}});
   if(path.endsWith('/instalacao'))return route.fulfill({json:{necessaria:false}});
   if(path.endsWith('/configuracao'))return route.fulfill({json:{}});
   if(path.endsWith('/convites')||path.endsWith('/minhas-sessoes')||path.endsWith('/exportacoes'))return route.fulfill({json:[]});

@@ -985,15 +985,15 @@ export function HumanResources() {
                             <button
                               onClick={() =>
                                 setAction({
-                                  title: `Excluir ${section.singular}? Esta operação remove o registro.`,
-                                  path: `/${sectionId}/${row.id}?versao=${row.versao}`,
-                                  method: 'DELETE',
+                                  title: `Arquivar ${section.singular}? O registro será preservado no histórico.`,
+                                  path: `/${sectionId}/${row.id}/arquivar?versao=${row.versao}`,
+                                  method: 'POST',
                                   fields: [],
                                   initial: {},
                                 })
                               }
                             >
-                              Excluir
+                              Arquivar
                             </button>
                           )}
                         </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, requestApi } from '../services/http';
 import { UserInvitations } from './UserInvitations';
 import { LicenseUsage } from './LicenseUsage';
+import { PrivacyPreferences } from './PrivacyPreferences';
 import { CompanyExport } from './CompanyExport';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
@@ -35,7 +36,12 @@ export function AccountCenter({ admin }: { admin: boolean }) {
     setRevision((value) => value + 1);
   };
   useEffect(() => {
-    requestApi<Session[]>('/v1/workspace/minhas-sessoes').then(setSessions).catch((e) => setMessage(e.message));
+    if (!sessionStorage.getItem('obra360_access_token')) return;
+    const controller = new AbortController();
+    requestApi<Session[]>('/v1/workspace/minhas-sessoes', { signal: controller.signal })
+      .then((sessions) => { if (!controller.signal.aborted) setSessions(sessions); })
+      .catch((error) => { if (!controller.signal.aborted) setMessage(error.message); });
+    return () => controller.abort();
   }, [workspaceRevision]);
   useEffect(() => {
     const sequence = ++ticketRequest.current;
@@ -67,7 +73,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
     setMessage('');
     try {
       await action();
-      await load();
+      if (sessionStorage.getItem('obra360_access_token')) await load();
     } catch (e) {
       setMessage((e as Error).message);
       if (e instanceof ApiError && e.status === 409) setRevision((value) => value + 1);
@@ -78,6 +84,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
   return (
     <div className="ws-service-panel ws-account-center">
       <h1>Conta e atendimento</h1>
+      <PrivacyPreferences />
       {message && <p role="status">{message}</p>}
       {admin && <UserInvitations />}
       {admin && <LicenseUsage />}

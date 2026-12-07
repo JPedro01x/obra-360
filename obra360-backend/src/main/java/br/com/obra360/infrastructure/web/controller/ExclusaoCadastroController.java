@@ -12,16 +12,16 @@ import org.springframework.web.bind.annotation.*;
 public class ExclusaoCadastroController {
     private final ExclusaoCadastroService service;
     public ExclusaoCadastroController(ExclusaoCadastroService service){this.service=service;}
-    @DeleteMapping("/projetos/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PostMapping("/projetos/{id}/arquivar") @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','INCORPORADOR')")
     public void project(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){service.project(id,r.confirmacao(),Long.valueOf(a.getName()));}
-    @DeleteMapping("/fornecedores/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PostMapping("/fornecedores/{id}/arquivar") @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','INCORPORADOR')")
     public void supplier(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){service.supplier(id,r.confirmacao(),Long.valueOf(a.getName()));}
-    @DeleteMapping("/estoque/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PostMapping("/estoque/{id}/arquivar") @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ALMOXARIFE')")
     public void stock(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){service.stock(id,r.confirmacao(),Long.valueOf(a.getName()));}
-    @DeleteMapping("/equipes/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PostMapping("/equipes/{id}/arquivar") @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','MESTRE_OBRA')")
     public void team(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){service.team(id,r.confirmacao(),Long.valueOf(a.getName()));}
     public record Confirmation(@NotBlank @Size(max=255) String confirmacao){}

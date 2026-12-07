@@ -1,9 +1,10 @@
 import { test, expect, APIRequestContext, Page } from '@playwright/test';
+import { acceptTermsIfNeeded } from '../accept-terms';
 import { randomUUID } from 'node:crypto';
 import { localCalendarDate } from '../local-calendar';
 
 // Isolated API/database provided by integrated-server.mjs; never localhost:8080.
-const base = 'http://127.0.0.1:8081/api/v1';
+const base = `http://127.0.0.1:${process.env.OBRA360_INTEGRATED_API_PORT ?? 8081}/api/v1`;
 const roles = [
   'SUPER_ADMIN',
   'INCORPORADOR',
@@ -139,6 +140,9 @@ test.beforeAll(async ({ request }) => {
         custoUnitarioMedio: 10,
       })
     ).id;
+    await api(request, '/workspace/compras', {
+      itemEstoqueId: stock, quantidade: 2, justificativa: 'Compra para validar proposta no portal.',
+    });
     await api(request, '/workspace/movimentacoes', {
       itemEstoqueId: stock,
       tipoMovimentacao: 'ENTRADA',
@@ -174,12 +178,16 @@ test.beforeAll(async ({ request }) => {
         valorTabela: 1000,
       })
     ).id;
+    const rentalSupplier = (await api(request, '/workspace/fornecedores', {
+      cnpj: '33333333333333', razaoSocial: 'Locadora auditada', categoriaFornecimento: 'FROTAS',
+    })).id;
     for (const role of external)
       await api(request, '/workspace/acessos', {
         usuarioId: ids[role],
         projetoObraId: project,
         ...(role === 'CLIENTE' ? { unidadeImobiliariaId: unit } : {}),
-        ...(['FORNECEDOR', 'LOCADOR_MAQUINAS'].includes(role) ? { fornecedorB2bId: supplier } : {}),
+        ...(role === 'FORNECEDOR' ? { fornecedorB2bId: supplier } : {}),
+        ...(role === 'LOCADOR_MAQUINAS' ? { fornecedorB2bId: rentalSupplier } : {}),
       });
     await api(request, '/workspace/cotacoes', {
       fornecedorB2bId: supplier,
@@ -293,6 +301,7 @@ for (const role of roles)
     await page.getByLabel('E-mail corporativo', { exact: true }).fill(email(role));
     await page.getByLabel('Senha', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+    await acceptTermsIfNeeded(page);
     await expect(page.getByLabel('Sair da plataforma')).toBeVisible();
     const background = await page
       .locator('.ws-shell')
@@ -386,8 +395,7 @@ for (const role of roles)
       await responsiveThemes(page, `${role} / portal`);
       if (['FORNECEDOR', 'LOCADOR_MAQUINAS'].includes(role)) {
         await page.getByRole('button', { name: 'Enviar proposta', exact: true }).click();
-        await page.getByLabel('Vínculo com a obra', { exact: true }).selectOption({ index: 1 });
-        await page.getByLabel('Valor da proposta (R$)', { exact: true }).fill('123');
+        await page.getByLabel('Valor total da proposta (R$)', { exact: true }).fill('123');
         await page.getByLabel('Prazo de entrega (dias)', { exact: true }).fill('3');
         await page.getByRole('dialog').getByRole('button', { name: 'Salvar', exact: true }).click();
         await expect(page.getByRole('dialog')).toHaveCount(0);

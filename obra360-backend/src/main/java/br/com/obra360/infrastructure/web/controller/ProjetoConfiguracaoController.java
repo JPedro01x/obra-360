@@ -3,6 +3,8 @@ package br.com.obra360.infrastructure.web.controller;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import br.com.obra360.application.service.RhHistoricoService;
+import br.com.obra360.application.service.OperacaoService;
+import br.com.obra360.application.service.LojaMaterialService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
@@ -26,6 +28,8 @@ public class ProjetoConfiguracaoController {
     private final EntityManager em;
     private final RhHistoricoService rhHistory;
     private final ObjectMapper mapper;
+    private final OperacaoService operations;
+    private final LojaMaterialService lojas;
 
     private Long tenant(){return TenantContext.getCurrentTenant();}
     private ProjetoObraEntity project(Long id){
@@ -34,10 +38,16 @@ public class ProjetoConfiguracaoController {
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Obra não encontrada nesta empresa.");
         return rows.get(0);
     }
-    private long count(String jpql,Long id){return em.createQuery(jpql,Long.class).setParameter("tenant",tenant()).setParameter("project",id).getSingleResult();}
+    private long count(String jpql, Long id) {
+        var query = em.createQuery(jpql, Long.class).setParameter("project", id);
+        if (query.getParameters().stream().anyMatch(parameter -> "tenant".equals(parameter.getName()))) {
+            query.setParameter("tenant", tenant());
+        }
+        return query.getSingleResult();
+    }
 
     @GetMapping("/{id}/configuracao")
-    public Map<String,Object> summary(@PathVariable Long id){
+    public Map<String,Object> summary(@PathVariable Long id, Authentication auth){
         var project=project(id);
         long staff=count("select count(f) from RhFuncionarioEntity f where f.empresaId=:tenant and f.projetoObraId=:project and f.situacao='ATIVO'",id);
         long engineer=em.createQuery("select count(u) from UsuarioEntity u where u.id=:id and u.empresaId=:tenant and u.ativo=true",Long.class)
@@ -45,8 +55,9 @@ public class ProjetoConfiguracaoController {
         long engineerLinked=em.createQuery("select count(f) from RhFuncionarioEntity f where f.empresaId=:tenant and f.projetoObraId=:project and f.usuarioId=:engineerId and f.situacao='ATIVO'",Long.class)
             .setParameter("tenant",tenant()).setParameter("project",id).setParameter("engineerId",project.getEngenheiroResponsavelId()).getSingleResult();
         if(engineer>0&&engineerLinked==0)staff++;
-        long teams=count("select count(e) from EquipeTrabalhoEntity e where e.projetoObraId=:project",id);
-        long materials=count("select count(e) from ItemEstoqueEntity e where e.empresaId=:tenant and e.projetoObraId=:project",id);
+        long teams=count("select count(e) from EquipeTrabalhoEntity e where e.projetoObraId=:project and e.arquivado=false",id);
+        var planned = em.createQuery("from MaterialPlanejadoObraEntity e where e.projetoObraId=:project order by e.id", MaterialPlanejadoObraEntity.class)
+            .setParameter("project", id).getResultList();
         long stages=count("select count(e) from EtapaCronogramaEntity e where e.projetoObraId=:project",id);
         var models=em.createQuery("select e.documento from ModeloObraEntity e where e.empresaId=:tenant and e.projetoObraId=:project and e.arquivado=false",String.class)
             .setParameter("tenant",tenant()).setParameter("project",id).getResultList();
@@ -55,15 +66,131 @@ public class ProjetoConfiguracaoController {
         var exemptions=em.createQuery("select e from ProjetoConfiguracaoEtapaEntity e where e.empresaId=:tenant and e.projetoObraId=:project",ProjetoConfiguracaoEtapaEntity.class)
             .setParameter("tenant",tenant()).setParameter("project",id).getResultList();
         Map<String,ProjetoConfiguracaoEtapaEntity> byStep=new HashMap<>();exemptions.forEach(e->byStep.put(e.getEtapa(),e));
-        Map<String,Long> quantities=Map.of("responsaveis",staff,"equipe",teams,"materiais",materials,"cronograma",stages,"planta2d",drawings,"cliente",clients);
+        Map<String,Long> quantities=Map.of("responsaveis",staff,"equipe",teams,"materiais",(long) planned.size(),"cronograma",stages,"planta2d",drawings,"cliente",clients);
         List<Map<String,Object>> steps=new ArrayList<>();
         for(String key:List.of("responsaveis","equipe","materiais","cronograma","planta2d","cliente")){
             long n=quantities.get(key);var exemption=byStep.get(key);
             var row=new LinkedHashMap<String,Object>();row.put("etapa",key);row.put("status",n>0?"CONCLUIDA":exemption!=null?"NAO_SE_APLICA":"PENDENTE");row.put("quantidade",n);
             if(exemption!=null)row.put("motivoDispensa",exemption.getJustificativa());steps.add(row);
         }
-        return Map.of("projetoObraId",id,"etapas",steps);
+        var schedule = em.createQuery("from EtapaCronogramaEntity e where e.projetoObraId=:project order by e.ordemExecucao, e.id", EtapaCronogramaEntity.class)
+            .setParameter("project", id).setMaxResults(100).getResultList();
+        var result = new LinkedHashMap<String,Object>();
+        result.put("projetoObraId", id);
+        result.put("etapas", steps);
+        result.put("inicio", project.getDataInicio());
+        result.put("entrega", project.getDataPrevisaoFim());
+        result.put("cronograma", schedule);
+        result.put("materiais", planned);
+        result.put("equipes", em.createQuery("from EquipeTrabalhoEntity e where e.projetoObraId=:project and e.arquivado=false order by e.nomeEquipe, e.id", EquipeTrabalhoEntity.class)
+            .setParameter("project", id).setMaxResults(100).getResultList());
+        if (auth.getAuthorities().stream().anyMatch(authority -> Set.of("ROLE_SUPER_ADMIN", "ROLE_GERENTE_OBRA", "ROLE_ENGENHEIRO", "ROLE_ARQUITETO", "ROLE_MESTRE_OBRA", "ROLE_INCORPORADOR").contains(authority.getAuthority()))) {
+            result.put("modelos", em.createQuery("select new map(e.id as id, e.nome as nome) from ModeloObraEntity e where e.empresaId=:tenant and e.projetoObraId=:project and e.arquivado=false order by e.id", Map.class)
+                .setParameter("tenant", tenant()).setParameter("project", id).setMaxResults(100).getResultList());
+        }
+        if (auth.getAuthorities().stream().anyMatch(authority -> authority.getAuthority().equals("ROLE_SUPER_ADMIN"))) {
+            result.put("clientes", em.createQuery("select new map(a.id as id, u.nome as nome, unit.codigoUnidade as unidade, unit.id as unidadeId) from AcessoExternoEntity a join UsuarioEntity u on u.id=a.usuarioId and u.empresaId=a.empresaId join UnidadeImobiliariaEntity unit on unit.id=a.unidadeImobiliariaId and unit.projetoObraId=a.projetoObraId where a.empresaId=:tenant and a.projetoObraId=:project and a.perfil='CLIENTE' order by u.nome, a.id", Map.class)
+                .setParameter("tenant", tenant()).setParameter("project", id).setMaxResults(100).getResultList());
+        }
+        return result;
     }
+
+    @GetMapping("/{id}/configuracao/equipes-disponiveis")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','MESTRE_OBRA')")
+    public List<Map> availableTeams(@PathVariable Long id) {
+        project(id);
+        return em.createQuery("select new map(e.id as id, e.nomeEquipe as nome, p.nome as obra) from EquipeTrabalhoEntity e join ProjetoObraEntity p on p.id=e.projetoObraId where p.empresaId=:tenant and p.id<>:project and p.arquivado=false and e.arquivado=false order by e.nomeEquipe,e.id", Map.class)
+            .setParameter("tenant", tenant()).setParameter("project", id).setMaxResults(200).getResultList();
+    }
+
+    @PostMapping("/{id}/configuracao/equipes/{equipeId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','MESTRE_OBRA')")
+    public void copyTeam(@PathVariable Long id, @PathVariable Long equipeId, Authentication auth) {
+        var target = project(id);
+        em.lock(target, LockModeType.PESSIMISTIC_WRITE);
+        var team = em.createQuery("select e from EquipeTrabalhoEntity e join ProjetoObraEntity p on p.id=e.projetoObraId where e.id=:id and p.empresaId=:tenant and p.id<>:project and p.arquivado=false and e.arquivado=false", EquipeTrabalhoEntity.class)
+            .setParameter("id", equipeId).setParameter("project", id).setParameter("tenant", tenant())
+            .getResultList().stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        var duplicate = em.createQuery("select count(e) from EquipeTrabalhoEntity e where e.projetoObraId=:project and e.arquivado=false and e.nomeEquipe=:nome", Long.class)
+            .setParameter("project", id).setParameter("nome", team.getNomeEquipe()).getSingleResult();
+        if (duplicate > 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Já existe uma equipe com esse nome nesta obra.");
+        operations.createTeam(id, team.getLiderEncarregadoId(), team.getNomeEquipe(), team.getEspecialidade(), team.getQuantidadeOperarios(), Long.valueOf(auth.getName()));
+    }
+
+    @PostMapping("/{id}/configuracao/materiais")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ALMOXARIFE')")
+    public void addMaterial(@PathVariable Long id, @Valid @RequestBody PlannedMaterial request, Authentication auth) {
+        var target = project(id);
+        em.lock(target, LockModeType.PESSIMISTIC_WRITE);
+        if (count("select count(e) from MaterialPlanejadoObraEntity e where e.projetoObraId=:project", id) >= 100)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A lista já contém 100 materiais.");
+        var item = new MaterialPlanejadoObraEntity(id, request.nome().trim(), request.quantidade(), request.unidade().trim());
+        em.persist(item);
+        operations.audit("PLANEJAR_MATERIAL", "material_planejado_obra", item.getId(), Long.valueOf(auth.getName()));
+    }
+
+    @PutMapping("/{id}/configuracao/materiais/{materialId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ALMOXARIFE')")
+    public void editMaterial(@PathVariable Long id, @PathVariable Long materialId,
+            @Valid @RequestBody PlannedMaterial request, Authentication auth) {
+        project(id);
+        var item = em.find(MaterialPlanejadoObraEntity.class, materialId, LockModeType.PESSIMISTIC_WRITE);
+        if (item == null || !id.equals(item.getProjetoObraId())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        item.atualizar(request.nome().trim(), request.quantidade(), request.unidade().trim());
+        operations.audit("EDITAR_MATERIAL_PLANEJADO", "material_planejado_obra", materialId, Long.valueOf(auth.getName()));
+    }
+
+    @PutMapping("/{id}/configuracao/clientes/{acessoId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public void editClientUnit(@PathVariable Long id, @PathVariable Long acessoId,
+            @Valid @RequestBody ClientUnit request, Authentication auth) {
+        var target = project(id);
+        em.lock(target, LockModeType.PESSIMISTIC_WRITE);
+        var access = em.find(AcessoExternoEntity.class, acessoId, LockModeType.PESSIMISTIC_WRITE);
+        if (access == null || !tenant().equals(access.getEmpresaId()) || !id.equals(access.getProjetoObraId()) || !"CLIENTE".equals(access.getPerfil()))
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var unit = em.find(UnidadeImobiliariaEntity.class, request.unidadeImobiliariaId());
+        if (unit == null || !id.equals(unit.getProjetoObraId()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Selecione uma unidade desta obra.");
+        long duplicates = em.createQuery("select count(e) from AcessoExternoEntity e where e.empresaId=:tenant and e.projetoObraId=:project and e.usuarioId=:usuario and e.perfil='CLIENTE' and e.unidadeImobiliariaId=:unidade and e.id<>:id", Long.class)
+            .setParameter("tenant", tenant()).setParameter("project", id).setParameter("usuario", access.getUsuarioId())
+            .setParameter("unidade", unit.getId()).setParameter("id", acessoId).getSingleResult();
+        if (duplicates > 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Este cliente já tem acesso a essa unidade.");
+        access.setUnidadeImobiliariaId(unit.getId());
+        operations.audit("EDITAR_ACESSO_CLIENTE", "acesso_externo", acessoId, Long.valueOf(auth.getName()));
+    }
+
+    public record ClientUnit(@NotNull @Positive Long unidadeImobiliariaId) {}
+
+    @GetMapping("/{id}/configuracao/cep/{cep}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ALMOXARIFE')")
+    public Map<String, String> resolveCep(@PathVariable Long id, @PathVariable String cep) {
+        project(id);
+        return Map.of("localidade", lojas.resolverCep(cep));
+    }
+
+    @PostMapping("/{id}/configuracao/materiais/{materialId}/lojas")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ALMOXARIFE')")
+    public List<LojaMaterialService.Loja> findStores(@PathVariable Long id, @PathVariable Long materialId,
+            @Valid @RequestBody StoreSearch request) throws java.io.IOException, InterruptedException {
+        project(id);
+        var item = em.find(MaterialPlanejadoObraEntity.class, materialId);
+        if (item == null || !id.equals(item.getProjetoObraId())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return lojas.buscar(item.getNome(), request.localidade().trim());
+    }
+
+    public record PlannedMaterial(@NotBlank @Size(max=120) String nome,
+        @NotNull @DecimalMin("0.001") @Digits(integer=12,fraction=3) java.math.BigDecimal quantidade,
+        @NotBlank @Size(max=24) String unidade) {}
+    public record StoreSearch(@NotBlank @Size(min=3,max=100) String localidade) {}
 
     @GetMapping("/{id}/configuracao/opcoes")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','INCORPORADOR')")
@@ -71,9 +198,9 @@ public class ProjetoConfiguracaoController {
         project(id);
         var employees=em.createQuery("select f.id,f.nome,f.projetoObraId,f.equipeId from RhFuncionarioEntity f where f.empresaId=:tenant and f.situacao='ATIVO' and (f.projetoObraId is null or f.projetoObraId=:project) order by f.nome",Object[].class)
             .setParameter("tenant",tenant()).setParameter("project",id).setMaxResults(500).getResultList();
-        var teams=em.createQuery("select e.id,e.nomeEquipe from EquipeTrabalhoEntity e where e.projetoObraId=:project order by e.nomeEquipe",Object[].class)
+        var teams=em.createQuery("select e.id,e.nomeEquipe from EquipeTrabalhoEntity e where e.projetoObraId=:project and e.arquivado=false order by e.nomeEquipe",Object[].class)
             .setParameter("project",id).getResultList();
-        return Map.of("funcionarios",employees.stream().map(f->Map.of("id",f[0],"nome",f[1],"equipeId",f[3]==null?0L:f[3])).toList(),
+        return Map.of("funcionarios",employees.stream().map(f->Map.of("id",f[0],"nome",f[1],"vinculado",id.equals(f[2]),"equipeId",f[3]==null?0L:f[3])).toList(),
             "equipes",teams.stream().map(t->Map.of("id",t[0],"nome",t[1])).toList());
     }
     private boolean hasDrawing(String value){

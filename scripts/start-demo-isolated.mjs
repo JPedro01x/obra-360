@@ -74,11 +74,12 @@ async function ensurePortAvailable(port) {
 await Promise.all([ensurePortAvailable(8081), ensurePortAvailable(3001)]);
 
 if (sourceMode) {
-  const mavenArgs = ['-o', 'spring-boot:run', '-Dspring-boot.run.profiles=local', '-Dspring-boot.run.arguments=--server.address=127.0.0.1,--server.port=8081'];
+  const mavenArgs = ['-o', 'spring-boot:run', '-Dspring-boot.run.profiles=local'];
+  const sourceEnv = { ...env, SERVER_ADDRESS: '127.0.0.1', SERVER_PORT: '8081' };
   if (process.platform === 'win32') {
     const commandLine = `mvn ${mavenArgs.map((arg) => /\s/.test(arg) ? `"${arg}"` : arg).join(' ')}`;
-    launch(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', commandLine], backend, env);
-  } else launch('mvn', mavenArgs, backend, env);
+    launch(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', commandLine], backend, sourceEnv);
+  } else launch('mvn', mavenArgs, backend, sourceEnv);
 } else {
   launch(java, ['-Xmx768m', '-jar', jar, '--spring.profiles.active=local', '--server.address=127.0.0.1', '--server.port=8081'], backend, env);
 }

@@ -35,16 +35,16 @@ public class WorkspaceController {
     private static final String PROJECT_SCOPE = "e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)";
     private static final Map<String, String> QUERIES = Map.ofEntries(
         Map.entry("acessos", "from AcessoExternoEntity e where e.empresaId = :tenant"),
-        Map.entry("fornecedores", "from FornecedorB2BEntity e where e.empresaId = :tenant"),
+        Map.entry("fornecedores", "from FornecedorB2BEntity e where e.arquivado = false and e.empresaId = :tenant"),
         Map.entry("movimentacoes", "from MovimentacaoEstoqueEntity e where e.itemEstoqueId in (select i.id from ItemEstoqueEntity i where i.empresaId = :tenant)"),
         Map.entry("consumos", "from ConsumoOrdemEntity e where e.itemEstoqueId in (select i.id from ItemEstoqueEntity i where i.empresaId = :tenant)"),
         Map.entry("usuarios", "from UsuarioEntity e where e.empresaId = :tenant"),
-        Map.entry("projetos", "from ProjetoObraEntity e where e.empresaId = :tenant"),
-        Map.entry("estoque", "from ItemEstoqueEntity e where e.empresaId = :tenant and " + PROJECT_SCOPE),
-        Map.entry("documentos", "from DocumentoProjetoEntity e where " + PROJECT_SCOPE),
+        Map.entry("projetos", "from ProjetoObraEntity e where e.arquivado = false and e.empresaId = :tenant"),
+        Map.entry("estoque", "from ItemEstoqueEntity e where e.arquivado = false and e.empresaId = :tenant and " + PROJECT_SCOPE),
+        Map.entry("documentos", "from DocumentoProjetoEntity e where e.arquivado = false and " + PROJECT_SCOPE),
         Map.entry("cronograma", "from EtapaCronogramaEntity e where " + PROJECT_SCOPE),
         Map.entry("qualidade", "from OcorrenciaQualidadeEntity e where " + PROJECT_SCOPE),
-        Map.entry("equipes", "from EquipeTrabalhoEntity e where " + PROJECT_SCOPE),
+        Map.entry("equipes", "from EquipeTrabalhoEntity e where e.arquivado = false and " + PROJECT_SCOPE),
         Map.entry("unidades", "from UnidadeImobiliariaEntity e where " + PROJECT_SCOPE),
         Map.entry("contratos", "from ContratoServicoEntity e where e.empresaId = :tenant and " + PROJECT_SCOPE),
         Map.entry("cotacoes", "from CotacaoB2BEntity e where e.empresaId = :tenant"),
@@ -112,11 +112,11 @@ public class WorkspaceController {
             return rows.stream().map(r->Map.<String,Object>of("id",r[0],"nome",r[1]+" — R$ "+r[2]+" — "+r[3]+" dias")).toList();
         }
         Map<String,String[]> definitions=Map.of(
-            "projetos",new String[]{"ProjetoObraEntity","nome","e.empresaId=:tenant"},
-            "equipes",new String[]{"EquipeTrabalhoEntity","nomeEquipe",PROJECT_SCOPE},
-            "estoque",new String[]{"ItemEstoqueEntity","nome","e.empresaId=:tenant"},
+            "projetos",new String[]{"ProjetoObraEntity","nome","e.arquivado=false and e.empresaId=:tenant"},
+            "equipes",new String[]{"EquipeTrabalhoEntity","nomeEquipe","e.arquivado=false and " + PROJECT_SCOPE},
+            "estoque",new String[]{"ItemEstoqueEntity","nome","e.arquivado=false and e.empresaId=:tenant"},
             "contratos",new String[]{"ContratoServicoEntity","numeroContrato","e.empresaId=:tenant"},
-            "fornecedores",new String[]{"FornecedorB2BEntity","razaoSocial","e.empresaId=:tenant"},
+            "fornecedores",new String[]{"FornecedorB2BEntity","razaoSocial","e.arquivado=false and e.empresaId=:tenant"},
             "usuarios",new String[]{"UsuarioEntity","nome","e.empresaId=:tenant and e.ativo=true"},
             "lideres",new String[]{"UsuarioEntity","nome","e.empresaId=:tenant and e.ativo=true and e.perfil in ('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','MESTRE_OBRA')"},
             "engenheiros",new String[]{"UsuarioEntity","nome","e.empresaId=:tenant and e.ativo=true and e.perfil in ('ENGENHEIRO','GERENTE_OBRA')"},

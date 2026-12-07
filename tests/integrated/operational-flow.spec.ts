@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { acceptTermsIfNeeded } from '../accept-terms';
 import { readFile } from 'node:fs/promises';
 import { localCalendarDate } from '../local-calendar';
 import { financialPilot } from './financial-pilot';
@@ -49,22 +50,35 @@ test('complete operation through browser, API and database', async ({
   async function login(secret: string, email = 'admin-e2e@test.invalid', external = false) {
     await page.getByLabel('E-mail corporativo').fill(email);
     await page.getByLabel('Senha', { exact: true }).fill(secret);
-    await page.getByRole('button', { name: 'Entrar na plataforma' }).click();
+    await page.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+    await acceptTermsIfNeeded(page);
     if (external)
       await expect(page.getByRole('heading', { name: 'Portal de relacionamento' })).toBeVisible();
     else await expect(page.getByRole('navigation', { name: 'Módulos da empresa' })).toBeVisible();
   }
   await login(password);
-  await navigate(page, 'Usuários');
-  await page.getByRole('button', { name: 'Novo usuário', exact: true }).click();
-  await page.getByLabel('Nome completo').fill('Engenheiro E2E');
-  await page.getByLabel('E-mail do usuário').fill('engineer-e2e@test.invalid');
-  await page.getByLabel('Perfil de acesso').selectOption('ENGENHEIRO');
-  await page.getByLabel('Senha inicial (mínimo de 12 caracteres)').fill(password);
-  await page.getByRole('button', { name: 'Cadastrar usuário', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await navigate(page, 'Empreendimentos');
-  await page.getByRole('button', { name: 'Novo empreendimento', exact: true }).click();
+
+  // Seed role-specific accounts through the real invitation flow used by the backend.
+  async function inviteUser(nome: string, email: string, perfil: string, adminPassword = password) {
+    const adminLogin = await request.post('/api/v1/auth/login', {
+      data: { email: 'admin-e2e@test.invalid', senha: adminPassword },
+    });
+    expect(adminLogin.status()).toBe(200);
+    const { token: adminToken } = await adminLogin.json();
+    const invite = await request.post('/api/v1/workspace/convites', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      data: { email, perfil },
+    });
+    expect(invite.status()).toBe(201);
+    const { token } = await invite.json();
+    const acceptance = await request.post('/api/v1/auth/aceitar-convite', {
+      data: { token, nome, senha: password },
+    });
+    expect(acceptance.status()).toBe(204);
+  }
+  await inviteUser('Engenheiro E2E', 'engineer-e2e@test.invalid', 'ENGENHEIRO');
+  await navigate(page, 'Projetos');
+  await page.getByRole('button', { name: 'Novo projeto', exact: true }).click();
   await page.getByLabel('Nome do empreendimento').fill('Obra E2E');
   await page.getByLabel('Engenheiro responsável').selectOption({ label: 'Engenheiro E2E' });
   await page.getByLabel('Área total (m²)').fill('100');
@@ -73,6 +87,8 @@ test('complete operation through browser, API and database', async ({
   await page.getByLabel('Entrega prevista').fill(future);
   await page.getByRole('button', { name: 'Cadastrar empreendimento', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'Obra E2E', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Fechar configuração', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await navigate(page, 'Fornecedores');
   await page.getByRole('button', { name: 'Novo fornecedor', exact: true }).click();
   await page.getByLabel('Razão social', { exact: true }).fill('Fornecedor E2E');
@@ -141,14 +157,7 @@ test('complete operation through browser, API and database', async ({
       .filter({ hasText: 'Cimento E2E' })
       .getByRole('cell', { name: '6', exact: true }),
   ).toBeVisible();
-  await navigate(page, 'Usuários');
-  await page.getByRole('button', { name: 'Novo usuário', exact: true }).click();
-  await page.getByLabel('Nome completo').fill('Financeiro E2E');
-  await page.getByLabel('E-mail do usuário').fill('finance-e2e@test.invalid');
-  await page.getByLabel('Perfil de acesso').selectOption('FINANCEIRO');
-  await page.getByLabel('Senha inicial (mínimo de 12 caracteres)').fill(password);
-  await page.getByRole('button', { name: 'Cadastrar usuário', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await inviteUser('Financeiro E2E', 'finance-e2e@test.invalid', 'FINANCEIRO');
   await navigate(page, 'Requisições e pedidos');
   await page.getByRole('button', { name: 'Nova requisição de compra', exact: true }).click();
   await select(page, 'Material', 'Cimento E2E');
@@ -174,7 +183,7 @@ test('complete operation through browser, API and database', async ({
   await page.getByLabel('Sair da plataforma').click();
   await login(password);
   await navigate(page, 'Requisições e pedidos');
-  await page.getByRole('button', { name: 'Emitir pedido de compra', exact: true }).click();
+  await page.getByRole('button', { name: 'Registrar pedido no Obra360', exact: true }).click();
   await save(page);
   await page.getByRole('button', { name: 'Confirmar recebimento integral', exact: true }).click();
   await save(page);
@@ -240,14 +249,7 @@ test('complete operation through browser, API and database', async ({
   await page.getByLabel('Área privativa (m²)').fill('50');
   await page.getByLabel('Valor de tabela (R$)').fill('100000');
   await save(page);
-  await navigate(page, 'Usuários');
-  await page.getByRole('button', { name: 'Novo usuário', exact: true }).click();
-  await page.getByLabel('Nome completo').fill('Cliente E2E');
-  await page.getByLabel('E-mail do usuário').fill('client-e2e@test.invalid');
-  await page.getByLabel('Perfil de acesso').selectOption('CLIENTE');
-  await page.getByLabel('Senha inicial (mínimo de 12 caracteres)').fill(password);
-  await page.getByRole('button', { name: 'Cadastrar usuário', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await inviteUser('Cliente E2E', 'client-e2e@test.invalid', 'CLIENTE', 'SenhaRecuperadaE2e@12345');
   await navigate(page, 'Acessos externos');
   await page.getByRole('button', { name: 'Novo acesso externo', exact: true }).click();
   await select(page, 'Usuário externo', 'Cliente E2E');
@@ -384,7 +386,7 @@ test('complete operation through browser, API and database', async ({
   await employeePage.goto(new URL('/', page.url()).toString());
   await employeePage.getByLabel('E-mail corporativo').fill('employee-e2e@test.invalid');
   await employeePage.getByLabel('Senha', { exact: true }).fill(employeeInitialPassword);
-  await employeePage.getByRole('button', { name: 'Entrar na plataforma' }).click();
+  await employeePage.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
   await expect(
     employeePage.getByRole('heading', { name: 'Troque a senha inicial', exact: true }),
   ).toBeVisible();
@@ -396,7 +398,8 @@ test('complete operation through browser, API and database', async ({
   await expect(employeePage.getByRole('heading', { name: 'Obra360', exact: true })).toBeVisible();
   await employeePage.getByLabel('E-mail corporativo').fill('employee-e2e@test.invalid');
   await employeePage.getByLabel('Senha', { exact: true }).fill('SenhaPessoalFuncionario@12345');
-  await employeePage.getByRole('button', { name: 'Entrar na plataforma' }).click();
+  await employeePage.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+  await acceptTermsIfNeeded(employeePage);
   await expect(
     employeePage.getByRole('heading', { name: 'Meu cadastro', exact: true }),
   ).toBeVisible();
@@ -667,7 +670,8 @@ test('complete operation through browser, API and database', async ({
     await remotePage.goto(new URL('/', page.url()).toString());
     await remotePage.getByLabel('E-mail corporativo').fill('admin-e2e@test.invalid');
     await remotePage.getByLabel('Senha', { exact: true }).fill('SenhaRecuperadaE2e@12345');
-    await remotePage.getByRole('button', { name: 'Entrar na plataforma' }).click();
+    await remotePage.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+    await acceptTermsIfNeeded(remotePage);
     await remotePage.getByRole('button', { name: 'Modelador 2D/3D', exact: true }).click();
     await select(remotePage, 'Obra do modelo', 'Obra E2E');
     await remotePage.getByRole('button', { name: /Projeto arquitetônico E2E/ }).click();
@@ -711,7 +715,8 @@ test('complete operation through browser, API and database', async ({
     await engineer.goto(new URL('/', page.url()).toString());
     await engineer.getByLabel('E-mail corporativo').fill('engineer-e2e@test.invalid');
     await engineer.getByLabel('Senha', { exact: true }).fill(password);
-    await engineer.getByRole('button', { name: 'Entrar na plataforma' }).click();
+    await engineer.getByRole('button', { name: 'Entrar na plataforma', exact: true }).click();
+    await acceptTermsIfNeeded(engineer);
     await engineer.getByRole('button', { name: 'Modelador 2D/3D', exact: true }).click();
     await select(engineer, 'Obra do modelo', 'Obra E2E');
     await engineer.getByRole('button', { name: /Projeto arquitetônico E2E/ }).click();
@@ -943,7 +948,7 @@ test('complete operation through browser, API and database', async ({
   const exported = await companyExportEvent;
   expect((await readFile((await exported.path())!)).subarray(0, 2).toString()).toBe('PK');
   await page.getByLabel('E-mail do convidado', { exact: true }).fill('invited-e2e@test.invalid');
-  await page.getByLabel('Perfil', { exact: true }).selectOption('AUDITOR');
+  await page.getByLabel('Perfil', { exact: true }).selectOption('CLIENTE');
   await page.getByRole('button', { name: 'Gerar convite', exact: true }).click();
   const invitation = await page
     .getByLabel('Link privado (exibido apenas agora)', { exact: true })
@@ -951,7 +956,7 @@ test('complete operation through browser, API and database', async ({
   const guest = await page.context().browser()!.newContext();
   const guestPage = await guest.newPage();
   await guestPage.goto(invitation);
-  await guestPage.getByLabel('Seu nome', { exact: true }).fill('Auditor convidado E2E');
+  await guestPage.getByLabel('Seu nome', { exact: true }).fill('Cliente convidado E2E');
   await guestPage.getByLabel('Nova senha', { exact: true }).fill(password);
   await guestPage.getByLabel('Confirmar senha', { exact: true }).fill(password);
   await guestPage.getByRole('button', { name: 'Criar meu acesso', exact: true }).click();
@@ -965,7 +970,7 @@ test('complete operation through browser, API and database', async ({
   const oldToken = await page.evaluate(() => sessionStorage.getItem('obra360_access_token'));
   await page.getByRole('button', { name: 'Sair da plataforma', exact: true }).click();
   await expect(page.getByLabel('E-mail corporativo')).toBeVisible();
-  const revoked = await request.get('http://127.0.0.1:8081/api/v1/workspace/sessao', {
+  const revoked = await request.get(`http://127.0.0.1:${process.env.OBRA360_INTEGRATED_API_PORT ?? 8081}/api/v1/workspace/sessao`, {
     headers: { Authorization: `Bearer ${oldToken}` },
   });
   expect(revoked.status()).toBe(401);

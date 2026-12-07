@@ -7,6 +7,8 @@ export function ModelReference({
   calibrated,
   calibrating,
   disabled,
+  initiallyOpen,
+  initialFile,
   onLoad,
   onCalibrate,
   onRemove,
@@ -16,6 +18,8 @@ export function ModelReference({
   calibrated: boolean;
   calibrating: boolean;
   disabled: boolean;
+  initiallyOpen?: boolean;
+  initialFile?: File;
   onLoad: (reference: OpenPlanReference) => void;
   onCalibrate: (meters: number | null) => void;
   onRemove: () => void;
@@ -48,8 +52,12 @@ export function ModelReference({
     }
   }
 
+  useEffect(() => {
+    if (initialFile) void load(initialFile, 1);
+  }, [initialFile]);
+
   return (
-    <details className="model-plan-tools">
+    <details className="model-plan-tools" open={initiallyOpen}>
       <summary>Usar planta PDF ou imagem como referência</summary>
       <p>
         Use uma planta exportada do CAD em PDF ou imagem nítida. Calibre uma distância cotada; as

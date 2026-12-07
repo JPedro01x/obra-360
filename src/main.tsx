@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { ObraLoading } from './components/ObraLoading';
 import './index.css';
 import { DEMO_MODE } from './services/http';
 import { Workspace } from './components/Workspace';
@@ -36,7 +37,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           >
             Ambiente de demonstração — dados fictícios e operações simuladas.
           </div>
-          <React.Suspense fallback={<p>Carregando demonstração…</p>}>
+          <React.Suspense fallback={<ObraLoading message="Carregando demonstração…" fullPage />}>
             <DemoApp />
           </React.Suspense>
         </>

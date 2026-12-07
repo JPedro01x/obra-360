@@ -135,7 +135,7 @@ export function PhysicalMeasurementWorkspace({ role }: { role: string }) {
     setStageId(String(m.etapaCronogramaId)); setCompetencia(m.competencia); setError('');
   }
 
-  return <section className="ws-service-panel" aria-labelledby="physical-measurements-title">
+  return <section className="ws-service-panel ws-measurements" aria-labelledby="physical-measurements-title">
     <p className="ws-eyebrow">OBRAS E PROJETOS</p>
     <h1 id="physical-measurements-title">Medições físico-financeiras</h1>
     <p>Registre o avanço de uma etapa; engenharia aprova o percentual e financeiro libera o valor. Cada mudança fica no histórico.</p>

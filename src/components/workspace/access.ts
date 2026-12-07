@@ -4,6 +4,7 @@ import { internal, privileged, resources } from './resources';
 /** Frontend navigation policy. API authorization remains the security boundary. */
 export function canAccessWorkspacePage(profile: string, page: string): boolean {
   if (page === 'conta' || page === 'notificacoes') return true;
+  if (page === 'arquivados') return ['SUPER_ADMIN', 'RH'].includes(profile);
   if (page === 'chat') return internal.includes(profile) || profile === 'COLABORADOR';
   if (page === 'medicoes') return ['SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','FINANCEIRO','INCORPORADOR','AUDITOR'].includes(profile);
   if (page === 'notasfiscais') return ['SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','ALMOXARIFE','AUDITOR'].includes(profile);

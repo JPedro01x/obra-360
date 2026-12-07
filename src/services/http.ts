@@ -49,7 +49,7 @@ export async function requestApi<T>(
       signal: controller.signal,
     });
     if (!response.ok) {
-      if (response.status === 401 && headers.has('Authorization')) {
+      if (response.status === 401 && token && headers.has('Authorization') && sessionStorage.getItem('obra360_access_token') === token) {
         sessionStorage.removeItem('obra360_access_token');
         window.dispatchEvent(new Event('obra360:session-expired'));
       }

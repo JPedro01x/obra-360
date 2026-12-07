@@ -5,6 +5,9 @@ import java.time.*;
 import java.math.BigDecimal;
 @Entity @Table(name="rh_candidato") @Getter @Setter @NoArgsConstructor
 public class RhCandidatoEntity extends RhBase {
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean arquivado;
+
  @Column(name="vaga_id",nullable=false) private Long vagaId;
  @Column(name="nome",nullable=false,length=150) private String nome;
  @Column(name="email",nullable=false,length=120) private String email;
