@@ -1,0 +1,1 @@
+ALTER TABLE documento_projeto ADD COLUMN arquivado BOOLEAN NOT NULL DEFAULT FALSE;

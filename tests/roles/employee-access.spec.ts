@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { acceptTermsIfNeeded } from '../accept-terms';
 import { randomUUID } from 'node:crypto';
 import { localCalendarDate } from '../local-calendar';
 
 // Synthetic records in the isolated API on 8081; never the operational database.
 test('COLABORADOR: first password, personal portal, restricted access and logout', async ({ page, request }) => {
-  const base = 'http://127.0.0.1:8081/api/v1';
+  const base = `http://127.0.0.1:${process.env.OBRA360_INTEGRATED_API_PORT ?? 8081}/api/v1`;
   const adminEmail = 'super_admin@role-audit.test.invalid';
   const adminPassword = 'SenhaAuditoriaIsolada@12345';
   if ((await (await request.get(`${base}/instalacao`)).json()).necessaria) {
@@ -55,6 +56,7 @@ test('COLABORADOR: first password, personal portal, restricted access and logout
     headers: { Authorization: `Bearer ${initialToken}` },
   })).status()).toBe(401);
   await enter(personalPassword);
+  await acceptTermsIfNeeded(page);
   await expect(page.getByRole('heading', { name: 'Meu cadastro', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Recursos humanos', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Usuários', exact: true })).toHaveCount(0);

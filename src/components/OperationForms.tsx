@@ -768,24 +768,35 @@ export function rowOperations(
       },
       fields: [{ name: 'arquivo', label: 'Arquivo da nova versão (até 20 MB)', type: 'file' }],
     });
+  if (resource === 'documentos' && permitted(['SUPER_ADMIN', 'GERENTE_OBRA', 'ENGENHEIRO', 'ARQUITETO'])) {
+    actions.push({
+      title: 'Arquivar documento',
+      path: `/documentos/${id}/arquivar`,
+      method: 'POST',
+      roles: [],
+      confirmation: String(row.titulo ?? ''),
+      fields: [text('confirmacao', 'Título do documento para confirmar', 255)],
+      success: 'Documento arquivado com sucesso.',
+    });
+  }
   if (deletionRoles[resource] && permitted(deletionRoles[resource])) {
     const name = String(row.nome ?? row.razaoSocial ?? row.nomeEquipe ?? '');
     actions.push({
       title:
         resource === 'projetos'
-          ? 'Excluir obra'
+          ? 'Arquivar obra'
           : resource === 'equipes'
-            ? 'Excluir equipe'
+            ? 'Arquivar equipe'
             : resource === 'estoque'
-              ? 'Excluir material'
-              : 'Excluir fornecedor',
-      path: `/${resource}/${id}`,
-      method: 'DELETE',
+              ? 'Arquivar material'
+              : 'Arquivar fornecedor',
+      path: `/${resource}/${id}/arquivar`,
+      method: 'POST',
       roles: [],
       confirmation: name,
-      warning: `A exclusão é permanente e só será permitida se não houver vínculos. Digite exatamente: ${name}`,
+      warning: `O cadastro será retirado da lista ativa e o histórico será preservado. Digite exatamente: ${name}`,
       fields: [text('confirmacao', 'Nome do cadastro para confirmar', 255)],
-      success: 'Cadastro excluído com sucesso.',
+      success: 'Cadastro arquivado com sucesso.',
     });
   }
   return actions;
@@ -1122,7 +1133,7 @@ export function OperationForm({
               {saving
                 ? 'Salvando…'
                 : definition.confirmation !== undefined
-                  ? 'Confirmar exclusão'
+                  ? 'Confirmar arquivamento'
                   : 'Salvar'}
             </button>
           </footer>

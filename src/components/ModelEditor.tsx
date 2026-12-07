@@ -108,7 +108,7 @@ export function ModelEditor({
   role: string;
   draftScope: string;
   onDirtyChange: (dirty: boolean) => void;
-  initialTarget?: { project: string; model: number } | null;
+  initialTarget?: { project: string; model: number; importPlan?: boolean; file?: File } | null;
 }) {
   const workspaceRevision = useWorkspaceRefresh();
   const canEdit = editableRoles.includes(role);
@@ -179,7 +179,7 @@ export function ModelEditor({
   dirtyRef.current = dirty;
   const savedRef = useRef(saved);
   savedRef.current = saved;
-  const latestLoadRef = useRef<(id: number) => Promise<void>>(async () => {});
+  const latestLoadRef = useRef<(id: number, background?: boolean) => Promise<void>>(async () => {});
   const [recoverable, setRecoverable] = useState<LocalDraft | null>(null);
   const [draftStored, setDraftStored] = useState(false);
   const writtenDraft = useRef<{ key: string; raw: string } | null>(null);
@@ -411,21 +411,32 @@ export function ModelEditor({
     setDrawWall(false);
     setRefresh((n) => n + 1);
   }
-  async function load(id: number) {
-    if (!discard()) return;
-    const token = ++generation.current;
-    setBusy(true);
-    setError('');
+  async function load(id: number, background = false) {
+    if (!background && !discard()) return;
+    const token = background ? generation.current : ++generation.current;
+    const original = savedRef.current;
+    if (!background) {
+      setBusy(true);
+      setError('');
+    }
     try {
       const m = await api<SavedModel>(`/modelos/${id}`);
       if (generation.current === token) {
+        const current = savedRef.current;
+        if (background) {
+          if (current !== original || current?.id !== m.id || current.versao >= m.versao) return;
+          if (dirtyRef.current) {
+            setRemoteUpdatePending(true);
+            return;
+          }
+        }
         accept(m);
         setNotice('Modelo carregado do banco.');
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Falha ao carregar.');
     } finally {
-      setBusy(false);
+      if (!background && generation.current === token) setBusy(false);
     }
   }
   latestLoadRef.current = load;
@@ -439,7 +450,7 @@ export function ModelEditor({
       }
       setRemoteUpdatePending(false);
       const current = savedRef.current;
-      if (current) void latestLoadRef.current(current.id);
+      if (current) void latestLoadRef.current(current.id, true);
       else setRefresh((value) => value + 1);
     }, 500);
     return () => window.clearTimeout(timer);
@@ -1515,6 +1526,8 @@ export function ModelEditor({
           {canEdit && !saved.arquivado && (
             <ModelReference
               key={`${saved.id}:${saved.revisao}:${floor.id}`}
+              initiallyOpen={initialTarget?.model === saved.id && initialTarget.importPlan}
+              initialFile={initialTarget?.model === saved.id && saved.revisao === 1 && !floorReference ? initialTarget.file : undefined}
               reference={floorReference}
               floorId={floor.id}
               calibrated={!!floorReference?.calibrated}
@@ -1558,6 +1571,7 @@ export function ModelEditor({
                 if (accepted) {
                   setSelected(walls.map((w) => w.id));
                   setView('split');
+                  setFit((value) => value + 1);
                   setNotice(
                     'Elementos adicionados como rascunho. Confira medidas e aberturas antes de salvar.',
                   );
@@ -1581,6 +1595,13 @@ export function ModelEditor({
               {calibration.first
                 ? 'Marque o segundo ponto da distância na imagem.'
                 : 'Marque o primeiro ponto da distância na imagem.'}
+            </p>
+          )}
+          {floorReference && floorElements.length === 0 && (
+            <p className="ws-help" role="status">
+              Este pavimento ainda não tem geometria 3D. {floorReference.calibrated
+                ? 'Use “Sugerir paredes da planta” e confirme as paredes para vê-las em 3D.'
+                : 'Calibre a escala da planta para o sistema sugerir paredes em 3D.'}
             </p>
           )}
           <div className="model-view-options">

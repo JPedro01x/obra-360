@@ -5,7 +5,7 @@ import { localCalendarDate } from '../local-calendar';
 /** Real UI/API journey against the isolated integrated server; no route mocking. */
 export async function financialPilot(page: Page, request: APIRequestContext, info: TestInfo) {
   const token = await page.evaluate(() => sessionStorage.getItem('obra360_access_token'));
-  const base = 'http://127.0.0.1:8081/api/v1';
+  const base = `http://127.0.0.1:${process.env.OBRA360_INTEGRATED_API_PORT ?? 8081}/api/v1`;
   const headers = { Authorization: `Bearer ${token}` };
   async function get(path: string) {
     const response = await request.get(base + path, { headers });

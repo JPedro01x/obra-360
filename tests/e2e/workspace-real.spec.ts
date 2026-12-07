@@ -23,6 +23,9 @@ const session = {
   },
 };
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/v1/privacidade/preferencias', route =>
+    route.fulfill({ json: { aceitou: true, marketing: false, versao: '2026-12-06' } }),
+  );
   await page.route('**/api/v1/auth/configuracao', (route) =>
     route.fulfill({ json: { googleClientId: '', emailRecovery: false } }),
   );
@@ -39,16 +42,16 @@ async function authenticated(page: import('@playwright/test').Page) {
 }
 
 for (const [resource, menu, action, record] of [
-  ['projetos', 'Empreendimentos', 'Excluir obra', { id: 91, nome: 'Obra sem vínculos' }],
-  ['equipes', 'Equipes', 'Excluir equipe', { id: 91, nomeEquipe: 'Equipe sem vínculos' }],
+  ['projetos', 'Projetos', 'Arquivar obra', { id: 91, nome: 'Obra sem vínculos' }],
+  ['equipes', 'Equipes', 'Arquivar equipe', { id: 91, nomeEquipe: 'Equipe sem vínculos' }],
   [
     'fornecedores',
     'Fornecedores',
-    'Excluir fornecedor',
+    'Arquivar fornecedor',
     { id: 91, razaoSocial: 'Fornecedor sem vínculos' },
   ],
 ] as const) {
-  test(`${action} requires the name and sends an explicit DELETE`, async ({ page }) => {
+  test(`${action} requires the name and sends an explicit archive request`, async ({ page }) => {
     await authenticated(page);
     let removed = false;
     await page.route('**/api/v1/workspace/registros/**', (route) =>
@@ -62,8 +65,8 @@ for (const [resource, menu, action, record] of [
         },
       }),
     );
-    await page.route(`**/api/v1/workspace/${resource}/91`, (route) => {
-      expect(route.request().method()).toBe('DELETE');
+    await page.route(`**/api/v1/workspace/${resource}/91/arquivar`, (route) => {
+      expect(route.request().method()).toBe('POST');
       expect(route.request().postDataJSON()).toEqual({ confirmacao: Object.values(record)[1] });
       removed = true;
       return route.fulfill({ status: 204 });
@@ -72,19 +75,19 @@ for (const [resource, menu, action, record] of [
     await page.getByRole('button', { name: menu, exact: true }).click();
     await page.getByRole('button', { name: action, exact: true }).click();
     await page.getByLabel('Nome do cadastro para confirmar', { exact: true }).fill('Nome errado');
-    await page.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirmar arquivamento', exact: true }).click();
     expect(removed).toBe(false);
     await expect(page.getByRole('dialog')).toBeVisible();
     await page
       .getByLabel('Nome do cadastro para confirmar', { exact: true })
       .fill(String(Object.values(record)[1]));
-    await page.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+    await page.getByRole('button', { name: 'Confirmar arquivamento', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(removed).toBe(true);
   });
 }
 
-test('linked project deletion keeps the dialog and displays the server reason', async ({
+test('archive rejection keeps the dialog and displays the server reason', async ({
   page,
 }) => {
   await authenticated(page);
@@ -93,19 +96,19 @@ test('linked project deletion keeps the dialog and displays the server reason', 
       json: { items: [{ id: 92, nome: 'Obra vinculada' }], total: 1, page: 0, size: 25 },
     }),
   );
-  await page.route('**/api/v1/workspace/projetos/92', (route) =>
-    route.fulfill({ status: 409, json: { detail: 'A obra possui equipes vinculadas.' } }),
+  await page.route('**/api/v1/workspace/projetos/92/arquivar', (route) =>
+    route.fulfill({ status: 409, json: { detail: 'O arquivamento está indisponível.' } }),
   );
   await page.goto('/');
-  await page.getByRole('button', { name: 'Empreendimentos', exact: true }).click();
-  await page.getByRole('button', { name: 'Excluir obra', exact: true }).click();
+  await page.getByRole('button', { name: 'Projetos', exact: true }).click();
+  await page.getByRole('button', { name: 'Arquivar obra', exact: true }).click();
   await page.getByLabel('Nome do cadastro para confirmar', { exact: true }).fill('Obra vinculada');
-  await page.getByRole('button', { name: 'Confirmar exclusão', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirmar arquivamento', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.getByText('A obra possui equipes vinculadas.', { exact: true })).toBeVisible();
+  await expect(page.getByText('O arquivamento está indisponível.', { exact: true })).toBeVisible();
 });
 
-test('engineer cannot see project deletion', async ({ page }) => {
+test('engineer cannot archive a project', async ({ page }) => {
   await authenticated(page);
   await page.route('**/api/v1/workspace/sessao', (route) =>
     route.fulfill({ json: { ...session, perfil: 'ENGENHEIRO' } }),
@@ -116,9 +119,9 @@ test('engineer cannot see project deletion', async ({ page }) => {
     }),
   );
   await page.goto('/');
-  await page.getByRole('button', { name: 'Empreendimentos', exact: true }).click();
+  await page.getByRole('button', { name: 'Projetos', exact: true }).click();
   await expect(page.getByText('Obra protegida', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Excluir obra', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Arquivar obra', exact: true })).toHaveCount(0);
 });
 
 for (const width of [375, 1280]) {
@@ -203,7 +206,7 @@ for (const width of [375, 1280]) {
     });
     await page.goto('/');
     if (width < 600) await page.getByRole('button', { name: /menu/i }).first().click();
-    await page.getByRole('button', { name: 'Empreendimentos', exact: true }).click();
+    await page.getByRole('button', { name: 'Projetos', exact: true }).click();
     await page.getByRole('button', { name: 'Obra detalhada', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Engenheira Ana', { exact: true })).toBeVisible();
@@ -1167,7 +1170,7 @@ test('engineering account does not expose HR navigation', async ({ page }) => {
     route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }),
   );
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Empreendimentos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Projetos', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Recursos humanos', exact: true })).toHaveCount(0);
 });
 
@@ -1289,6 +1292,8 @@ test('Google control adapts to the theme and available width', async ({ page }) 
     route.fulfill({ json: { nonce: 'A'.repeat(43) } }),
   );
   await page.goto('/');
+  await page.getByRole('button', { name: 'Preferências de cookies' }).click();
+  await page.getByRole('button', { name: 'Permitir login com Google' }).click();
   await expect(page.getByRole('button', { name: 'Google de teste' })).toHaveAttribute(
     'data-google-theme',
     'filled_black',
@@ -1422,7 +1427,7 @@ test('connected pages and their dialogs share the login dark palette', async ({ 
   );
   await page.route('**/api/v1/workspace/engenheiros', (route) => route.fulfill({ json: [] }));
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Empreendimentos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Projetos', exact: true })).toBeVisible();
   expect(await page.locator('.ws-shell').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(
     'rgb(17, 17, 19)',
   );
@@ -1535,8 +1540,10 @@ test('Google login uses the registered account profile without a profile selecto
     r.fulfill({ json: { ...session, perfil: 'ENGENHEIRO' } }),
   );
   await page.goto('/');
+  await page.getByRole('button', { name: 'Preferências de cookies' }).click();
+  await page.getByRole('button', { name: 'Permitir login com Google' }).click();
   await page.getByRole('button', { name: 'Google de teste', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Empreendimentos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Projetos', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Recursos humanos', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem('obra360_access_token'))).toBe(
     'synthetic-token',
@@ -1638,6 +1645,9 @@ test('project form saves through API and reports validation errors', async ({ pa
     expect(route.request().postDataJSON().nome).toBe('Obra cadastrada');
     await route.fulfill({ status: 201, json: { id: 1 } });
   });
+  await page.route('**/projetos/1/configuracao', route => route.fulfill({ json: { etapas: [] } }));
+  await page.route('**/projetos/1/configuracao/opcoes', route => route.fulfill({ json: { funcionarios: [], equipes: [] } }));
+  await page.route('**/projetos/1/configuracao/equipes-disponiveis', route => route.fulfill({ json: [] }));
   await page.goto('/');
   await page.getByRole('button', { name: 'Novo projeto' }).click();
   await page.getByLabel('Nome do empreendimento').fill('Obra cadastrada');
@@ -1668,7 +1678,8 @@ test('project form saves through API and reports validation errors', async ({ pa
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByLabel('Entrega prevista').fill(calendarDate(5));
   await page.getByRole('button', { name: 'Cadastrar empreendimento', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Complete os vínculos operacionais' })).toBeVisible();
+  await page.getByRole('button', { name: 'Fechar configuração' }).click();
   await expect(
     page.getByText('Empreendimento cadastrado com sucesso.', { exact: true }),
   ).toBeVisible();
@@ -1680,7 +1691,7 @@ test('mobile workspace fits the viewport', async ({ page }) => {
     route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }),
   );
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Empreendimentos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Projetos', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
@@ -1711,30 +1722,20 @@ test('first installation collects real company details and creates no demo accou
   await expect(page.getByRole('status')).toContainText('Empresa configurada');
 });
 
-test('administrator creates an engineer through the real registration contract', async ({
-  page,
-}) => {
+test('administrator creates a private client invitation', async ({ page }) => {
   await authenticated(page);
-  await page.route('**/api/v1/workspace/registros/**', (route) =>
-    route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }),
-  );
-  await page.route('**/api/v1/auth/cadastrar', async (route) => {
-    const body = route.request().postDataJSON();
-    expect(body.perfil).toBe('ENGENHEIRO');
-    expect(body.nome).toBe('Engenheiro informado');
-    expect(body.empresaId).toBeUndefined();
-    return route.fulfill({ status: 201, json: { id: 7, nome: body.nome } });
+  const token = 'a'.repeat(43);
+  await page.route('**/api/v1/workspace/convites', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: [] });
+    expect(route.request().postDataJSON()).toEqual({ email: 'cliente@test.invalid', perfil: 'CLIENTE' });
+    return route.fulfill({ status: 201, json: { token } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Usuários', exact: true }).click();
-  await page.getByRole('button', { name: 'Novo usuário', exact: true }).click();
-  await page.getByLabel('Nome completo').fill('Engenheiro informado');
-  await page.getByLabel('E-mail do usuário').fill('engenheiro@test.invalid');
-  await page.getByLabel('Perfil de acesso').selectOption('ENGENHEIRO');
-  await page.getByLabel('Senha inicial (mínimo de 12 caracteres)').fill('SenhaDeTeste@12345');
-  await page.getByRole('button', { name: 'Cadastrar usuário', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByText('Usuário cadastrado com sucesso.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Conta e atendimento', exact: true }).click();
+  await page.getByLabel('E-mail do convidado').fill('cliente@test.invalid');
+  await page.getByLabel('Perfil', { exact: true }).selectOption('CLIENTE');
+  await page.getByRole('button', { name: 'Gerar convite', exact: true }).click();
+  await expect(page.getByLabel('Link privado (exibido apenas agora)')).toHaveValue(new RegExp('#convite=' + token + '$'));
 });
 
 test('IFC reader extracts declared quantities and preserves missing values', async ({ page }) => {
@@ -1935,7 +1936,7 @@ test('a plant opens directly from its project details in the model editor', asyn
     });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Empreendimentos', exact: true }).click();
+  await page.getByRole('button', { name: 'Projetos', exact: true }).click();
   await page.getByRole('button', { name: 'Obra com planta', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir planta', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2771,7 +2772,7 @@ test('homologation details are available in data quality without a dashboard ban
     }),
   );
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Empreendimentos', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Projetos', exact: true })).toBeVisible();
   await expect(page.getByText('AMBIENTE DE HOMOLOGAÇÃO', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Qualidade dos dados', exact: true }).click();
   await expect(

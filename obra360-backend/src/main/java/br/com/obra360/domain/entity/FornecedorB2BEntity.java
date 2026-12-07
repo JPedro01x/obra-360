@@ -15,6 +15,9 @@ import java.time.OffsetDateTime;
 @AllArgsConstructor
 @Builder
 public class FornecedorB2BEntity {
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean arquivado;
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

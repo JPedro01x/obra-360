@@ -62,10 +62,11 @@ public class SecurityConfig {
             )
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(
-                    "/", "/index.html", "/favicon.svg", "/styles.css", "/app.js", "/manifest.json", "/service-worker.js", "/icons/**", "/assets/**",
-                    "/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness", "/api/v1/auth/login", "/api/v1/auth/aceitar-convite", "/api/v1/auth/google", "/api/v1/auth/google/nonce", "/api/v1/auth/recuperar", "/api/v1/auth/redefinir", "/api/v1/auth/configuracao", "/api/v1/instalacao", "/error"
+                    "/", "/index.html", "/privacidade.html", "/termos.html", "/legal.css", "/favicon.svg", "/styles.css", "/app.js", "/manifest.json", "/service-worker.js", "/icons/**", "/assets/**",
+                    "/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness", "/api/v1/auth/login", "/api/v1/auth/aceitar-convite", "/api/v1/auth/google", "/api/v1/auth/google/nonce", "/api/v1/auth/recuperar", "/api/v1/auth/redefinir", "/api/v1/auth/configuracao", "/api/v1/privacidade/publico", "/api/v1/instalacao", "/error"
                 ).permitAll()
                 .requestMatchers("/api/v1/workspace/**").authenticated()
+                .requestMatchers("/api/v1/privacidade/preferencias").authenticated()
                 .requestMatchers("/api/v1/portal/**", "/api/v1/portal").authenticated()
                 .requestMatchers("/api/v1/auth/cadastrar").hasRole("SUPER_ADMIN")
                 .anyRequest().denyAll()

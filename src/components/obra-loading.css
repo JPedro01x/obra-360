@@ -1,0 +1,68 @@
+.obra-loading {
+  display: grid;
+  min-block-size: 16rem;
+  place-content: center;
+  justify-items: center;
+  gap: 1rem;
+  padding: 2rem;
+  text-align: center;
+  color: var(--text, CanvasText);
+  background-color: var(--surface, Canvas);
+  background-image: linear-gradient(color-mix(in srgb, currentColor 6%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, currentColor 6%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: center;
+  border-radius: .75rem;
+}
+
+.obra-loading--page {
+  min-block-size: 100dvh;
+  border-radius: 0;
+}
+
+.obra-loading__brand {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  font-size: clamp(1.4rem, 4vw, 1.9rem);
+  font-weight: 800;
+}
+
+.obra-loading__brand span {
+  padding: .3em .4em;
+  border-radius: .3em;
+  background: var(--accent, #f97316);
+  color: #211007;
+  font-size: .65em;
+}
+
+.obra-loading__track {
+  inline-size: 9rem;
+  block-size: .25rem;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.obra-loading__track::after {
+  content: '';
+  display: block;
+  inline-size: 45%;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--accent, #f97316);
+  animation: obra-loading-travel 1.3s ease-in-out infinite alternate;
+}
+
+.obra-loading p {
+  margin: 0;
+  font-size: .875rem;
+}
+
+@keyframes obra-loading-travel {
+  to { transform: translateX(122%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obra-loading__track::after { animation: none; }
+}

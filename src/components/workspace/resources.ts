@@ -300,5 +300,5 @@ export const navigationGroups = [
     ids: ['financeiro', 'medicoes', 'contratos', 'unidades', 'coberturas', 'garantias'],
   },
   { title: 'Recursos humanos', ids: ['rh'] },
-  { title: 'Administração', ids: ['usuarios', 'acessos', 'auditoria', 'dados', 'integracoes'] },
+  { title: 'Administração', ids: ['usuarios', 'acessos', 'auditoria', 'dados', 'integracoes', 'arquivados'] },
 ];

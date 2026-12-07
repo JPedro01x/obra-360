@@ -51,7 +51,7 @@ O backend antigo continha endpoints sem isolamento suficiente. Eles estão bloqu
 
 Google, IA e consulta SEFAZ têm conectores implementados; sua ativação e validação real dependem das credenciais e contas. IFC e portais externos estão disponíveis. Veja [docs/INTEGRACOES.md](docs/INTEGRACOES.md). Sincronização Supabase não foi implementada. Validar o dígito da NF-e não comprova autorização fiscal. O projeto não possui certificação de conformidade LGPD/ISO/NR nem auditoria externa.
 
-O armazenamento de documentos é exclusivamente local, em `obra360-backend/data/documentos`. O MongoDB do Compose não é usado pela auditoria atual: os eventos persistem em tabela relacional. A auditoria não oferece garantia de imutabilidade. Os listeners Kafka históricos ficam desabilitados.
+O armazenamento de documentos é local, em `obra360-backend/data/documentos`. A auditoria grava os eventos no banco relacional. Quando `OBRA360_AUDIT_MONGODB_URI` está definida, o backend sincroniza uma cópia para consulta no MongoDB. A auditoria não oferece garantia de imutabilidade. Os listeners Kafka históricos ficam desabilitados.
 
 ## PostgreSQL e execução fora do computador local
 

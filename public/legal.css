@@ -1,0 +1,4 @@
+:root { color-scheme: light dark; font: 1rem/1.6 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-inline-size: 46rem; margin: 0 auto; padding: 2rem 1.25rem; }
+a:focus-visible { outline: 2px solid currentColor; outline-offset: .2rem; }

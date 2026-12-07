@@ -230,49 +230,122 @@ class WorkspaceSecurityIntegrationTest {
             .andExpect(jsonPath("$.secoes[?(@.key=='equipes')].page",contains(1)));
         mvc.perform(get("/api/v1/workspace/detalhes/projetos/"+flow.get("project")+"?page=-1").header("Authorization",token(admin))).andExpect(status().isBadRequest());
     }
-    @Test void projectArchiveRequiresPermissionTenantAndExactConfirmationAndCanBeRestored() throws Exception {
-        Long id=ownProject();String path="/api/v1/workspace/projetos/"+id+"/arquivamento";
-        mvc.perform(patch(path).header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":true}")).andExpect(status().isForbidden());
-        var foreignAdmin=user(outsider.getEmpresaId(),"foreign-admin@test.invalid","SUPER_ADMIN");
-        mvc.perform(patch(path).header("Authorization",token(foreignAdmin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":true}")).andExpect(status().isNotFound());
-        mvc.perform(patch(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Nome incorreto\",\"arquivado\":true}")).andExpect(status().isConflict());
-        mvc.perform(patch(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":true}")).andExpect(status().isNoContent());
-        em.flush();em.clear();org.junit.jupiter.api.Assertions.assertTrue(em.find(ProjetoObraEntity.class,id).isArquivado());
-        org.junit.jupiter.api.Assertions.assertEquals(1L,em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='ARQUIVAR_PROJETO'",Long.class).getSingleResult());
-        mvc.perform(patch(path).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\",\"arquivado\":false}")).andExpect(status().isNoContent());
-        em.flush();em.clear();org.junit.jupiter.api.Assertions.assertFalse(em.find(ProjetoObraEntity.class,id).isArquivado());
-        org.junit.jupiter.api.Assertions.assertEquals(1L,em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='RESTAURAR_PROJETO'",Long.class).getSingleResult());
-    }
-    @Test void legacyProjectDeleteReturnsMethodNotAllowedWithoutRemovingRecord() throws Exception {
+    @Test void projectSetupPersistsMaterialPlanAndReturnsDates() throws Exception {
         Long id=ownProject();
-        mvc.perform(delete("/api/v1/workspace/projetos/"+id).header("Authorization",token(admin)))
-            .andExpect(status().isMethodNotAllowed()).andExpect(jsonPath("$.status").value(405))
-            .andExpect(header().string("Allow",org.hamcrest.Matchers.containsString("PUT")))
-            .andExpect(header().string("Allow",org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("DELETE"))));
-        em.clear();org.junit.jupiter.api.Assertions.assertNotNull(em.find(ProjetoObraEntity.class,id));
+        String path="/api/v1/workspace/projetos/"+id+"/configuracao";
+        var material=json.writeValueAsString(Map.of("nome","Cimento CP II","quantidade",12,"unidade","sacos"));
+        mvc.perform(post(path+"/materiais").header("Authorization",token(user(outsider.getEmpresaId(),"planejamento-externo@test.invalid","SUPER_ADMIN")))
+            .contentType("application/json").content(material)).andExpect(status().isNotFound());
+        mvc.perform(post(path+"/materiais").header("Authorization",token(admin))
+            .contentType("application/json").content(material)).andExpect(status().isCreated());
+        em.flush();
+        em.clear();
+        mvc.perform(get(path).header("Authorization",token(admin))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.inicio").exists())
+            .andExpect(jsonPath("$.entrega").exists())
+            .andExpect(jsonPath("$.materiais[0].nome").value("Cimento CP II"))
+            .andExpect(jsonPath("$.materiais[0].quantidade").value(12));
+        Long materialId=em.createQuery("select e.id from MaterialPlanejadoObraEntity e where e.projetoObraId=:obra",Long.class)
+            .setParameter("obra",id).getSingleResult();
+        mvc.perform(put(path+"/materiais/"+materialId).header("Authorization",token(admin))
+            .contentType("application/json").content(json.writeValueAsString(Map.of("nome","Cimento CP III","quantidade",15,"unidade","sacos"))))
+            .andExpect(status().isNoContent());
+        em.flush();
+        em.clear();
+        mvc.perform(get(path).header("Authorization",token(admin))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.materiais.length()").value(1))
+            .andExpect(jsonPath("$.materiais[0].nome").value("Cimento CP III"))
+            .andExpect(jsonPath("$.materiais[0].quantidade").value(15));
+
     }
+
+    @Test void storesVersionedAcceptanceAndAllowsSeparateMarketingRevocation() throws Exception {
+        String path="/api/v1/privacidade/preferencias";
+        mvc.perform(get(path).header("Authorization",token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.aceitou").value(false));
+        String version="2026-12-06";
+        mvc.perform(post(path).header("Authorization",token(admin)).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("versao",version,"aceitou",false,"marketing",true))))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post(path).header("Authorization",token(admin)).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("versao",version,"aceitou",true,"marketing",true))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.marketing").value(true));
+        mvc.perform(post(path).header("Authorization",token(admin)).contentType("application/json")
+            .content(json.writeValueAsString(Map.of("versao",version,"aceitou",false,"marketing",false))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.aceitou").value(true));
+        em.flush();
+        em.clear();
+        mvc.perform(get(path).header("Authorization",token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.aceitou").value(true))
+            .andExpect(jsonPath("$.marketing").value(false));
+    }
+
+    @Test void projectDeletionRequiresPermissionTenantAndExactConfirmation() throws Exception {
+        Long id=ownProject();
+        String path="/api/v1/workspace/projetos/"+id;
+        String confirmation=json.writeValueAsString(Map.of("confirmacao","Obra da empresa A"));
+        var foreignAdmin=user(outsider.getEmpresaId(),"foreign-admin@test.invalid","SUPER_ADMIN");
+        mvc.perform(post(path+"/arquivar").header("Authorization",token(engineer)).contentType("application/json").content(confirmation))
+            .andExpect(status().isForbidden());
+        mvc.perform(post(path+"/arquivar").header("Authorization",token(foreignAdmin)).contentType("application/json").content(confirmation))
+            .andExpect(status().isNotFound());
+        mvc.perform(post(path+"/arquivar").header("Authorization",token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("confirmacao","Nome incorreto"))))
+            .andExpect(status().isConflict());
+        mvc.perform(post(path+"/arquivar").header("Authorization",token(admin)).contentType("application/json").content(confirmation))
+            .andExpect(status().isNoContent());
+        em.flush();
+        em.clear();
+        Assertions.assertTrue(em.find(ProjetoObraEntity.class,id).isArquivado());
+        mvc.perform(get("/api/v1/workspace/registros/projetos").header("Authorization", token(admin)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items[?(@.id==" + id + ")]").isEmpty());
+        mvc.perform(get("/api/v1/workspace/arquivados/projetos").header("Authorization", token(admin)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items[?(@.id==" + id + ")]").isNotEmpty());
+        String archivePath="/api/v1/workspace/arquivados/projetos/"+id;
+        String purgeBody=json.writeValueAsString(Map.of("nome","Obra da empresa A"));
+        mvc.perform(post(archivePath+"/restaurar").header("Authorization",token(foreignAdmin)))
+            .andExpect(status().isNotFound());
+        mvc.perform(post(archivePath+"/restaurar").header("Authorization",token(admin)))
+            .andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/workspace/registros/projetos").header("Authorization",token(admin)))
+            .andExpect(jsonPath("$.items[?(@.id==" + id + ")]").isNotEmpty());
+        mvc.perform(delete(archivePath).header("Authorization",token(admin)).contentType("application/json").content(purgeBody))
+            .andExpect(status().isNotFound());
+        mvc.perform(post(path+"/arquivar").header("Authorization",token(admin)).contentType("application/json").content(confirmation))
+            .andExpect(status().isNoContent());
+        mvc.perform(delete(archivePath).header("Authorization",token(admin)).contentType("application/json").content(purgeBody))
+            .andExpect(status().isNoContent());
+        em.clear();
+        Assertions.assertNull(em.find(ProjetoObraEntity.class,id));
+
+        Assertions.assertEquals(2L,em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='ARQUIVAR_PROJETO' and l.entidadeId=:id",Long.class)
+            .setParameter("id",id).getSingleResult());
+    }
+
     @Test void unusedSupplierAndTeamCanBeDeletedByTheirAllowedRoles() throws Exception {
         Long supplier=create("/fornecedores",Map.of("cnpj","12345678000190","razaoSocial","Fornecedor vazio","categoriaFornecimento","INSUMOS")).get("id").asLong();
         var finance=user(admin.getEmpresaId(),"deletion-finance@test.invalid","FINANCEIRO");
-        mvc.perform(delete("/api/v1/workspace/fornecedores/"+supplier).header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Fornecedor vazio\"}")).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/v1/workspace/fornecedores/"+supplier).header("Authorization",token(finance)).contentType("application/json").content("{\"confirmacao\":\"Fornecedor vazio\"}")).andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/workspace/fornecedores/"+supplier+"/arquivar").header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Fornecedor vazio\"}")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/workspace/fornecedores/"+supplier+"/arquivar").header("Authorization",token(finance)).contentType("application/json").content("{\"confirmacao\":\"Fornecedor vazio\"}")).andExpect(status().isNoContent());
         Long team=create("/equipes",Map.of("projetoObraId",ownProject(),"liderEncarregadoId",engineer.getId(),"nomeEquipe","Equipe vazia","especialidade","ALVENARIA","quantidadeOperarios",1)).get("id").asLong();
-        mvc.perform(delete("/api/v1/workspace/equipes/"+team).header("Authorization",token(finance)).contentType("application/json").content("{\"confirmacao\":\"Equipe vazia\"}")).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/v1/workspace/equipes/"+team).header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Equipe vazia\"}")).andExpect(status().isNoContent());
-        org.junit.jupiter.api.Assertions.assertNull(em.find(FornecedorB2BEntity.class,supplier));
-        org.junit.jupiter.api.Assertions.assertNull(em.find(EquipeTrabalhoEntity.class,team));
+        mvc.perform(post("/api/v1/workspace/equipes/"+team+"/arquivar").header("Authorization",token(finance)).contentType("application/json").content("{\"confirmacao\":\"Equipe vazia\"}")).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/workspace/equipes/"+team+"/arquivar").header("Authorization",token(engineer)).contentType("application/json").content("{\"confirmacao\":\"Equipe vazia\"}")).andExpect(status().isNoContent());
+        org.junit.jupiter.api.Assertions.assertTrue(em.find(FornecedorB2BEntity.class,supplier).isArquivado());
+        org.junit.jupiter.api.Assertions.assertTrue(em.find(EquipeTrabalhoEntity.class,team).isArquivado());
     }
     @Test void deletionPreservesLinkedOperationalRecords() throws Exception {
         var flow=workflow();Long supplier=em.find(ContratoServicoEntity.class,flow.get("contract")).getFornecedorB2bId();
         for(var entry:Map.of("projetos/"+flow.get("project"),"Obra da empresa A","equipes/"+flow.get("team"),"Equipe de teste","fornecedores/"+supplier,"Fornecedor de teste").entrySet())
-            mvc.perform(delete("/api/v1/workspace/"+entry.getKey()).header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(Map.of("confirmacao",entry.getValue())))).andExpect(status().isConflict());
+            mvc.perform(post("/api/v1/workspace/"+entry.getKey()+"/arquivar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(Map.of("confirmacao",entry.getValue())))).andExpect(status().isNoContent());
         org.junit.jupiter.api.Assertions.assertNotNull(em.find(SolicitacaoServicoEntity.class,flow.get("order")));
         org.junit.jupiter.api.Assertions.assertNotNull(em.find(ContratoServicoEntity.class,flow.get("contract")));
     }
     @Test void deletionPreservesLegacyBimInsteadOfCascading() throws Exception {
         Long id=ownProject();
         em.createNativeQuery("insert into elemento_bim_3d(projeto_obra_id,categoria_ifc,nome_identificador) values(:id,'IfcWall','Parede legada')").setParameter("id",id).executeUpdate();
-        mvc.perform(delete("/api/v1/workspace/projetos/"+id).header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\"}")).andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/workspace/projetos/"+id+"/arquivar").header("Authorization",token(admin)).contentType("application/json").content("{\"confirmacao\":\"Obra da empresa A\"}")).andExpect(status().isNoContent());
         org.junit.jupiter.api.Assertions.assertEquals(1L,((Number)em.createNativeQuery("select count(*) from elemento_bim_3d where projeto_obra_id=:id").setParameter("id",id).getSingleResult()).longValue());
     }
     @Test void projectApiRejectsPastDatesAndPreservesExistingHistoryOnEdit() throws Exception {
@@ -417,8 +490,10 @@ class WorkspaceSecurityIntegrationTest {
         var body=new java.util.HashMap<String,Object>(Map.of("nome","Conta sem privilégios","email","mass-assignment@test.invalid","senhaHash","SenhaDeTeste@12345","perfil","COLABORADOR",
             "id",admin.getId(),"empresaId",outsider.getEmpresaId(),"googleSubject","forged","versaoCredencial",999));
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body)))
-            .andExpect(status().isGone());
-        org.junit.jupiter.api.Assertions.assertEquals(0L, em.createQuery("select count(u) from UsuarioEntity u where u.email='mass-assignment@test.invalid'", Long.class).getSingleResult());
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.senhaHash").doesNotExist());
+        var registered=em.createQuery("from UsuarioEntity u where u.email='mass-assignment@test.invalid'", UsuarioEntity.class).getSingleResult();
+        Assertions.assertEquals(admin.getEmpresaId(), registered.getEmpresaId());
+        Assertions.assertNull(registered.getGoogleSubject());
         body.put("nome","x".repeat(101));body.put("email","too-long@test.invalid");
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
     }
@@ -982,8 +1057,10 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(engineer)).contentType("application/json").content(payload))
             .andExpect(status().isForbidden());
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(payload))
-            .andExpect(status().isGone());
-        org.junit.jupiter.api.Assertions.assertEquals(0L, em.createQuery("select count(u) from UsuarioEntity u where u.email='new@test.invalid'", Long.class).getSingleResult());
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.senhaHash").doesNotExist());
+        var registered=em.createQuery("from UsuarioEntity u where u.email='new@test.invalid'", UsuarioEntity.class).getSingleResult();
+        Assertions.assertEquals(admin.getEmpresaId(), registered.getEmpresaId());
+        Assertions.assertNull(registered.getGoogleSubject());
         mvc.perform(get("/api/v1/workspace/registros/usuarios").header("Authorization",token(admin)))
             .andExpect(status().isOk()).andExpect(jsonPath("$.items[*].senhaHash").doesNotExist());
     }
@@ -1130,7 +1207,7 @@ class WorkspaceSecurityIntegrationTest {
         rh("treinamentos",Map.of("funcionarioId",id,"tipo","TREINAMENTO","titulo","Capacitação teste","realizacao",LocalDate.now().toString(),"validade",LocalDate.now().plusDays(10).toString(),"cargaHorariaMinutos",120));
         var person=em.find(RhFuncionarioEntity.class,id);Long vacancy=rh("vagas",Map.of("titulo","Vaga teste","departamentoId",person.getDepartamentoId(),"cargoId",person.getCargoId(),"quantidade",1,"descricao","Requisitos teste","abertura",LocalDate.now().toString(),"situacao","ABERTA")).get("id").asLong();
         Long candidate=rh("candidatos",Map.of("vagaId",vacancy,"nome","Candidato teste","email","candidate@test.invalid","etapa","INSCRITO")).get("id").asLong();
-        mvc.perform(delete("/api/v1/workspace/rh/candidatos/"+candidate+"?versao=0").header("Authorization",token(admin))).andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/workspace/rh/candidatos/"+candidate+"/arquivar?versao=0").header("Authorization",token(admin))).andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/workspace/rh/resumo").header("Authorization",token(admin))).andExpect(status().isOk()).andExpect(jsonPath("$.funcionariosAtivos").value(1)).andExpect(jsonPath("$.validadesAte30Dias").value(1));
         mvc.perform(get("/api/v1/workspace/rh/registros/candidatos").header("Authorization",token(admin))).andExpect(jsonPath("$.total").value(0));
     }

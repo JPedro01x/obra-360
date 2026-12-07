@@ -58,3 +58,7 @@ Testes locais verificam HTTP Responses, assinatura Google com JWKS de teste, gra
 `npm run test:postgres` executa os cenários operacionais e as migrações disponíveis em PostgreSQL temporário isolado, com porta livre escolhida automaticamente. Não transfere nem altera a base operacional H2. Publicação exige validar o ambiente de destino, HTTPS, segredos, backups e os serviços efetivamente ativados.
 
 Referências: [Google](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token), [OpenAI](https://developers.openai.com/api/docs/guides/text), [web-ifc](https://github.com/ThatOpen/engine_web-ifc), [SEFAZ SVRS](https://dfe-portal.svrs.rs.gov.br/NFE/Servicos).
+
+## Busca de lojas na configuração da obra
+
+Configure GOOGLE_PLACES_API_KEY apenas no ambiente privado do backend, com Places API (New) habilitada. Restrinja a chave à API e configure os limites de uso no provedor. Ao clicar em Buscar lojas, são enviados o nome do material e a localidade informada. Os resultados não são gravados e não indicam disponibilidade em estoque. Sem a chave, o usuário pode abrir a busca diretamente no Google Maps.

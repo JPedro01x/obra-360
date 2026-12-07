@@ -28,7 +28,7 @@ export type ModelElement = {
     sourceExpressId: number;
     sourceType: string;
     sourceName: string;
-  };
+  } | null;
 };
 export type PlanPoint = { x: number; z: number };
 export type ModelNode = PlanPoint & { id: string; pavimentoId: string };
@@ -211,7 +211,7 @@ export function validation(draft: ModelDraft): string | null {
       ifcPayloadBytes += mesh.positionsBase64.length + mesh.indicesBase64.length;
       if (ifcPayloadBytes > 1_310_720)
         return 'A geometria IFC excede o limite total de 1,25 MiB.';
-    } else if (e.malhaIfc !== undefined) {
+    } else if (e.malhaIfc !== undefined && e.malhaIfc !== null) {
       return 'Somente elementos IFC podem conter dados de malha.';
     }
     if (

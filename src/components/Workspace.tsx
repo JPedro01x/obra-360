@@ -1,9 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { WorkspaceClock } from './workspace/WorkspaceClock';
+import { loadSetupPlan, saveSetupPlan } from '../services/setupPlanDraft';
+import { ObraLoading } from './ObraLoading';
+import { ArchivedRecords } from './ArchivedRecords';
+import { CookiePreferences, LegalLinks, PrivacyPreferences } from './PrivacyPreferences';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
+  Trash2,
   Bell,
   ChevronDown,
   ChevronRight,
@@ -70,21 +76,34 @@ const AcceptInvitation = React.lazy(() => import('./UserInvitations').then((m) =
 const WorkspaceChat = React.lazy(() => import('./WorkspaceChat').then((m) => ({ default: m.WorkspaceChat })));
 const PhysicalMeasurementWorkspace = React.lazy(() => import('./PhysicalMeasurementWorkspace').then((m) => ({ default: m.PhysicalMeasurementWorkspace })));
 const NfeManagementWorkspace = React.lazy(() => import('./NfeManagementWorkspace').then((m) => ({ default: m.NfeManagementWorkspace })));
+const homePage = 'projetos';
 
 export function Workspace() {
+  const [cookies, setCookies] = useState(() => {
+    try { return localStorage.getItem('obra360:optional-cookies:v1'); } catch { return null; }
+  });
   return (
     <AppearanceProvider>
-      <React.Suspense fallback={<main className="ws ws-center" role="status">Carregando módulo…</main>}>
-        <WorkspaceContent />
+      <React.Suspense fallback={<div className="ws"><ObraLoading message="Carregando módulo…" fullPage /></div>}>
+        <WorkspaceContent allowGoogle={cookies === 'google'} cookiePreferences={
+          <CookiePreferences onChange={(choice) => {
+            setCookies(choice);
+            try { localStorage.setItem('obra360:optional-cookies:v1', choice); } catch { /* Session preference still applies. */ }
+          }} />
+        } />
       </React.Suspense>
     </AppearanceProvider>
   );
 }
-function WorkspaceContent() {
+function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boolean; cookiePreferences: React.ReactNode }) {
   const [invitation, setInvitation] = useState(
     () => location.hash.match(/^#convite=([A-Za-z0-9_-]{43})$/)?.[1] || '',
   );
   const [session, setSession] = useState<Session | null>(null);
+  const [acceptedAccount, setAcceptedAccount] = useState('');
+  const accountKey = session ? JSON.stringify([session.empresa.cnpj, session.id]) : '';
+  const markAccepted = React.useCallback(() => setAcceptedAccount(accountKey), [accountKey]);
+  useEffect(() => { if (!session) setAcceptedAccount(''); }, [session]);
   const [checking, setChecking] = useState(true);
   const [setup, setSetup] = useState(false);
   const [email, setEmail] = useState('');
@@ -92,7 +111,7 @@ function WorkspaceContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [active, updateActive] = useState('projetos');
+  const [active, updateActive] = useState(() => location.hash === '#privacidade' ? 'conta' : homePage);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const modelDirty = useRef(false);
@@ -125,7 +144,7 @@ function WorkspaceContent() {
   const remoteRevision = useWorkspaceRefresh();
   const [search, setSearch] = useState('');
   const [auditFilters, setAuditFilters] = useState('');
-  const [collapsedRecords, setCollapsedRecords] = useState<Record<string, boolean>>({});
+  const [collapsedPanels, setCollapsedPanels] = useState<Record<string, boolean>>({});
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [creating, setCreating] = useState(false);
   const [setupProjectId, setSetupProjectId] = useState<number | null>(null);
@@ -133,10 +152,42 @@ function WorkspaceContent() {
   const [operation, setOperation] = useState<OperationDefinition | null>(null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
-  const [modelTarget, setModelTarget] = useState<{ project: string; model: number } | null>(null);
+  const [modelTarget, setModelTarget] = useState<{ project: string; model: number; importPlan?: boolean; file?: File } | null>(null);
+  const [setupPlans, setSetupPlans] = useState<Record<number, File | undefined>>({});
+  const setupPlanKey = setupProjectId === null || !accountKey ? '' : JSON.stringify([accountKey, setupProjectId]);
+  useEffect(() => {
+    if (!setupPlanKey || setupProjectId === null) return;
+    let current = true;
+    loadSetupPlan(setupPlanKey).then((file) => {
+      if (current) setSetupPlans((plans) => setupProjectId in plans ? plans : { ...plans, [setupProjectId]: file });
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [setupPlanKey, setupProjectId]);
   const resource =
     resources.find((r) => r.id === active) || resources.find((r) => r.id === 'projetos')!;
-  const recordsCollapsed = Boolean(collapsedRecords[active]);
+  const panelScope = JSON.stringify([session?.empresa.cnpj, session?.id]);
+  function panelKey(panel: string) {
+    return `obra360:collapsed:${panelScope}:${panel}`;
+  }
+  function isPanelCollapsed(panel: string) {
+    const key = panelKey(panel);
+    if (key in collapsedPanels) return collapsedPanels[key];
+    try {
+      return localStorage.getItem(key) === 'true';
+    } catch {
+      return false;
+    }
+  }
+  function savePanelState(panel: string, collapsed: boolean) {
+    const key = panelKey(panel);
+    setCollapsedPanels((current) => ({ ...current, [key]: collapsed }));
+    try {
+      localStorage.setItem(key, String(collapsed));
+    } catch {
+      // The preference still works during this session.
+    }
+  }
+  const recordsCollapsed = isPanelCollapsed(`records:${active}`);
   const [authConfiguration, setAuthConfiguration] = useState({
     googleClientId: '',
     emailRecovery: false,
@@ -200,6 +251,7 @@ function WorkspaceContent() {
     }
     sessionStorage.removeItem('obra360_access_token');
     setSession(null);
+    setSetupPlans({});
     setNavigationOpen(false);
     setPassword('');
     setShowPassword(false);
@@ -214,6 +266,7 @@ function WorkspaceContent() {
   useEffect(() => {
     const expired = () => {
       setSession(null);
+      setSetupPlans({});
       setData(null);
       setCreating(false);
       setOperation(null);
@@ -254,6 +307,7 @@ function WorkspaceContent() {
         'chat',
         'medicoes',
         'notasfiscais',
+        'arquivados',
       ].includes(active) ||
       session.perfil === 'RH'
     )
@@ -328,9 +382,7 @@ function WorkspaceContent() {
   if (checking)
     return (
       <PublicAppearance>
-        <div className="ws ws-center" role="status">
-          Verificando sessão…
-        </div>
+        <div className="ws"><ObraLoading message="Verificando sessão…" fullPage /></div>
       </PublicAppearance>
     );
   if (setup)
@@ -433,7 +485,7 @@ function WorkspaceContent() {
               <div className="login-divider" aria-hidden="true">
                 <span>ou</span>
               </div>
-              {authConfiguration.googleClientId ? (
+              {allowGoogle && authConfiguration.googleClientId ? (
                 <GoogleSignIn
                   clientId={authConfiguration.googleClientId}
                   onSuccess={async (token) => {
@@ -488,6 +540,8 @@ function WorkspaceContent() {
                 </div>
               )}
             </form>
+            <LegalLinks />
+            {cookiePreferences}
           </section>
         </div>
       </main>
@@ -517,6 +571,11 @@ function WorkspaceContent() {
         </main>
       </PublicAppearance>
     );
+  if (acceptedAccount !== accountKey) return (
+    <PublicAppearance><main className="ws ws-center">
+      <PrivacyPreferences key={accountKey} onAccepted={markAccepted} onExit={() => void logout()} />
+    </main></PublicAppearance>
+  );
   const available = resources.filter((r) => canAccessWorkspacePage(session.perfil, r.id));
   const rows =
     data?.items.filter(
@@ -531,6 +590,8 @@ function WorkspaceContent() {
   const isInternal = internal.includes(session.perfil);
   const hasNavigation = isInternal || session.perfil === 'COLABORADOR';
   const links = new Map<string, { title: string; icon: typeof Layers3 }>();
+  if (canAccessWorkspacePage(session.perfil, 'arquivados'))
+    links.set('arquivados', { title: 'Arquivados', icon: Trash2 });
   if (isInternal && session.perfil !== 'RH') {
     for (const item of available) {
       const icon =
@@ -563,7 +624,7 @@ function WorkspaceContent() {
   if (['SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','FINANCEIRO','INCORPORADOR','AUDITOR'].includes(session.perfil))
     links.set('medicoes', { title: 'Medições físico-financeiras', icon: Building2 });
   const currentPage =
-    !['conta', 'notificacoes', 'chat'].includes(active) && session.perfil === 'RH'
+    !['conta', 'notificacoes', 'chat', 'arquivados'].includes(active) && session.perfil === 'RH'
       ? 'rh'
       : !['conta', 'notificacoes', 'chat'].includes(active) && session.perfil === 'COLABORADOR'
         ? 'colaborador'
@@ -584,9 +645,13 @@ function WorkspaceContent() {
         }}
       >
         <div className="ws-sidebar-heading">
-          <div className="ws-brand">
-            <span>360</span> Obra360
-          </div>
+          {canAccessWorkspacePage(session.perfil, homePage) ? (
+            <button type="button" className="ws-brand ws-brand-home" onClick={() => setActive(homePage)} aria-label="Obra360, voltar à tela inicial">
+              <span aria-hidden="true">360</span> Obra360
+            </button>
+          ) : (
+            <div className="ws-brand"><span>360</span> Obra360</div>
+          )}
           {hasNavigation && (
             <button
               type="button"
@@ -615,8 +680,20 @@ function WorkspaceContent() {
               const items = group.ids.filter((id) => links.has(id));
               if (!items.length) return null;
               return (
-                <div className="ws-navigation-group" key={group.title}>
-                  <p className="ws-nav-label">{group.title}</p>
+                <details
+                  className="ws-navigation-group"
+                  key={group.title}
+                  open={!isPanelCollapsed(`navigation:${group.title}`)}
+                  onToggle={(event) => {
+                    const panel = `navigation:${group.title}`;
+                    const collapsed = !event.currentTarget.open;
+                    if (collapsed !== isPanelCollapsed(panel)) savePanelState(panel, collapsed);
+                  }}
+                >
+                  <summary className="ws-nav-label">
+                    {group.title}
+                    <ChevronDown size={14} aria-hidden="true" />
+                  </summary>
                   {items.map((id) => {
                     const link = links.get(id)!;
                     const current = currentPage === id;
@@ -638,7 +715,7 @@ function WorkspaceContent() {
                       </button>
                     );
                   })}
-                </div>
+                </details>
               );
             })}
           </nav>
@@ -657,6 +734,7 @@ function WorkspaceContent() {
           <div>
             <Building2 size={19} />
             <strong>{session.empresa.nomeFantasia || session.empresa.razaoSocial}</strong>
+            <WorkspaceClock />
           </div>
           <div>
             <span className="ws-account">
@@ -678,7 +756,7 @@ function WorkspaceContent() {
             <button className="ws-secondary" onClick={() => setActive('conta')}>
               Conta e atendimento
             </button>
-            {authConfiguration.googleClientId && (
+            {allowGoogle && authConfiguration.googleClientId && (
               <button className="ws-secondary" onClick={() => setGoogleLink((v) => !v)}>
                 Vincular Google
               </button>
@@ -694,7 +772,7 @@ function WorkspaceContent() {
           </div>
         </header>
         <main className="ws-content">
-          {googleLink && authConfiguration.googleClientId && (
+          {allowGoogle && googleLink && authConfiguration.googleClientId && (
             <article className="ws-service-panel">
               <GoogleSignIn
                 clientId={authConfiguration.googleClientId}
@@ -708,8 +786,10 @@ function WorkspaceContent() {
           )}
           {active === 'notificacoes' ? (
             <Notifications />
+          ) : active === 'arquivados' ? (
+            <ArchivedRecords hrOnly={session.perfil === 'RH'} />
           ) : active === 'conta' ? (
-            <AccountCenter admin={session.perfil === 'SUPER_ADMIN'} />
+            <><AccountCenter admin={session.perfil === 'SUPER_ADMIN'} />{cookiePreferences}</>
           ) : active === 'chat' ? (
             <WorkspaceChat currentUserId={session.id} />
           ) : active === 'medicoes' ? (
@@ -732,7 +812,7 @@ function WorkspaceContent() {
           ) : active === 'dados' && session.perfil === 'SUPER_ADMIN' ? (
             <DataQuality />
           ) : active === 'modelador' && modelRoles.includes(session.perfil) ? (
-            <React.Suspense fallback={<p role="status">Carregando editor 2D/3D…</p>}>
+            <React.Suspense fallback={<ObraLoading message="Carregando editor 2D/3D…" />}>
               <ModelEditor
                 role={session.perfil}
                 initialTarget={modelTarget}
@@ -769,6 +849,7 @@ function WorkspaceContent() {
                 )}
                 {createOperations[active]?.roles.includes(session.perfil) && (
                   <button
+                   
                     className="ws-primary"
                     onClick={() => setOperation(createOperations[active])}
                   >
@@ -873,10 +954,7 @@ function WorkspaceContent() {
                       aria-controls="workspace-records-content"
                       title={recordsCollapsed ? 'Mostrar registros' : 'Ocultar registros'}
                       onClick={() =>
-                        setCollapsedRecords((current) => ({
-                          ...current,
-                          [active]: !current[active],
-                        }))
+                        savePanelState(`records:${active}`, !recordsCollapsed)
                       }
                     >
                       {recordsCollapsed ? (
@@ -1081,11 +1159,30 @@ function WorkspaceContent() {
           }}
         />
       )}
-      {setupProjectId !== null && active === 'projetos' && (
+      {setupProjectId !== null && active === 'projetos' && !operation && (
         <ProjectSetupWizard
           projectId={setupProjectId}
+          plan={setupPlans[setupProjectId]}
+          onPlanChange={async (file) => {
+            setSetupPlans((current) => ({ ...current, [setupProjectId]: file }));
+            await saveSetupPlan(setupPlanKey, file);
+          }}
           role={session.perfil}
           onClose={() => setSetupProjectId(null)}
+          onOperation={setOperation}
+          onClientAccess={(entry) => {
+            setOperation({
+              ...createOperations.acessos,
+              title: entry ? 'Editar unidade do cliente' : 'Conceder acesso ao cliente desta obra',
+              warning: entry ? `Unidade atual: ${entry.unidade}. Selecione a nova unidade.` : undefined,
+              path: entry ? `/projetos/${setupProjectId}/configuracao/clientes/${entry.id}` : createOperations.acessos.path,
+              method: entry ? 'PUT' : 'POST',
+              hidden: { projetoObraId: setupProjectId },
+              fields: createOperations.acessos.fields
+                .filter((field) => field.name === 'unidadeImobiliariaId' || (!entry && field.name === 'usuarioId'))
+                .map((field) => ({ ...field, optional: false })),
+            });
+          }}
           onChanged={() => setRevision((v) => v + 1)}
           onNavigate={(target) => {
             setSetupProjectId(null);
@@ -1093,9 +1190,10 @@ function WorkspaceContent() {
             setPage(0);
             setRevision((v) => v + 1);
           }}
-          onOpenModeler={(projectId, modelId) => {
-            setModelTarget({ project: String(projectId), model: modelId });
-            setActive('modelador');
+          onOpenModeler={(projectId, modelId, file) => {
+            if (!setActive('modelador')) return;
+            setModelTarget({ project: String(projectId), model: modelId, importPlan: !!file, file });
+            setSetupProjectId(null);
           }}
         />
       )}
