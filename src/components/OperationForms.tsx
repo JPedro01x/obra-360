@@ -747,6 +747,12 @@ export function rowOperations(
           value: String(row.ativo),
         },
         {
+          name: 'googleLoginAutorizado',
+          label: 'Autorizar primeiro login com o Gmail cadastrado',
+          options: [['false', 'Não autorizado'], ['true', 'Autorizado']],
+          value: String(row.googleLoginAutorizado === true),
+        },
+        {
           name: 'novaSenha',
           label: 'Redefinir senha (opcional, mínimo de 12 caracteres)',
           type: 'password',
@@ -970,7 +976,7 @@ export function OperationForm({
       }
       if (field.type === 'datetime-local' && body[field.name])
         body[field.name] = new Date(String(body[field.name])).toISOString();
-      if (['ativo', 'exigeMaterial'].includes(field.name))
+      if (['ativo', 'exigeMaterial', 'googleLoginAutorizado'].includes(field.name))
         body[field.name] = body[field.name] === 'true';
       if (field.name === 'cnpj')
         body[field.name] = String(body[field.name])

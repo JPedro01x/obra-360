@@ -488,12 +488,13 @@ class WorkspaceSecurityIntegrationTest {
     }
     @Test void userRegistrationIgnoresIdentityFieldsAndRejectsOversizedNames() throws Exception {
         var body=new java.util.HashMap<String,Object>(Map.of("nome","Conta sem privilégios","email","mass-assignment@test.invalid","senhaHash","SenhaDeTeste@12345","perfil","COLABORADOR",
-            "id",admin.getId(),"empresaId",outsider.getEmpresaId(),"googleSubject","forged","versaoCredencial",999));
+            "id",admin.getId(),"empresaId",outsider.getEmpresaId(),"googleSubject","forged","versaoCredencial",999,"googleLoginAutorizado",true));
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body)))
             .andExpect(status().isCreated()).andExpect(jsonPath("$.senhaHash").doesNotExist());
         var registered=em.createQuery("from UsuarioEntity u where u.email='mass-assignment@test.invalid'", UsuarioEntity.class).getSingleResult();
         Assertions.assertEquals(admin.getEmpresaId(), registered.getEmpresaId());
         Assertions.assertNull(registered.getGoogleSubject());
+        Assertions.assertFalse(registered.isGoogleLoginAutorizado());
         body.put("nome","x".repeat(101));body.put("email","too-long@test.invalid");
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
     }

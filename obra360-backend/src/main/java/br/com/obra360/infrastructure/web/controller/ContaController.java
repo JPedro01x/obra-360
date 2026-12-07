@@ -40,7 +40,16 @@ public class ContaController {
         if(!Set.of("SUPER_ADMIN","RH","GERENTE_OBRA","ENGENHEIRO","ARQUITETO","MESTRE_OBRA","ALMOXARIFE","FINANCEIRO","AUDITOR","INCORPORADOR","CLIENTE","FORNECEDOR","CORRETOR","LOCADOR_MAQUINAS","INVESTIDOR","COLABORADOR").contains(r.perfil())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         if(user.getId().equals(Long.valueOf(a.getName())) && (!r.ativo() || !r.perfil().equals("SUPER_ADMIN"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"Não é possível remover seu próprio acesso administrativo.");
         if(r.ativo() && !Boolean.TRUE.equals(user.getAtivo()))licenca.user(TenantContext.getCurrentTenant(),false);
-        user.setNome(r.nome().trim());user.setEmail(r.email().trim().toLowerCase(java.util.Locale.ROOT));user.setPerfil(r.perfil());user.setAtivo(r.ativo());
+        String email = r.email().trim().toLowerCase(java.util.Locale.ROOT);
+        if (!user.getEmail().equalsIgnoreCase(email)) {
+            user.setGoogleSubject(null);
+            user.setGoogleLoginAutorizado(false);
+        }
+        if (r.googleLoginAutorizado() != null) {
+            user.setGoogleLoginAutorizado(r.googleLoginAutorizado() && r.ativo());
+        }
+        if (!r.ativo()) user.setGoogleLoginAutorizado(false);
+        user.setNome(r.nome().trim());user.setEmail(email);user.setPerfil(r.perfil());user.setAtivo(r.ativo());
         if(r.novaSenha()!=null && !r.novaSenha().isBlank()) {
             if(r.novaSenha().length()<12 || r.novaSenha().getBytes(java.nio.charset.StandardCharsets.UTF_8).length>72) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
             user.setSenhaHash(encoder.encode(r.novaSenha()));user.setTentativasLoginFalhas(0);user.setBloqueadoAte(null);
@@ -48,5 +57,5 @@ public class ContaController {
         user.setVersaoCredencial(user.getVersaoCredencial()+1);operation.audit("ATUALIZAR_USUARIO","usuario",id,Long.valueOf(a.getName()));return user;
     }
     public record PasswordRequest(@NotBlank @Size(max=200) String senhaAtual,@NotBlank @Size(min=12,max=72) String novaSenha) {}
-    public record UserUpdate(@NotBlank @Size(max=100) String nome,@NotBlank @Email @Size(max=120) String email,@NotBlank String perfil,@NotNull Boolean ativo,@Size(max=72) String novaSenha) {}
+    public record UserUpdate(@NotBlank @Size(max=100) String nome,@NotBlank @Email @Size(max=120) String email,@NotBlank String perfil,@NotNull Boolean ativo,@Size(max=72) String novaSenha,Boolean googleLoginAutorizado) {}
 }
