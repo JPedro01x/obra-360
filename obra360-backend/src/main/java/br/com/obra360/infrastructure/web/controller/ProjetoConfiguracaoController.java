@@ -30,6 +30,7 @@ public class ProjetoConfiguracaoController {
     private final ObjectMapper mapper;
     private final OperacaoService operations;
     private final LojaMaterialService lojas;
+    private final br.com.obra360.application.service.NotificacaoService notifications;
 
     private Long tenant(){return TenantContext.getCurrentTenant();}
     private ProjetoObraEntity project(Long id){
@@ -222,8 +223,18 @@ public class ProjetoConfiguracaoController {
             if(employee.getProjetoObraId()!=null&&!id.equals(employee.getProjetoObraId()))throw new ResponseStatusException(HttpStatus.CONFLICT,"Funcionário já está alocado a outra obra; o RH precisa resolver a transferência.");
             Long selectedTeam=entry.equipeId()!=null?entry.equipeId():r.equipeId();
             if(selectedTeam!=null){var employeeTeam=em.find(EquipeTrabalhoEntity.class,selectedTeam);if(employeeTeam==null||!id.equals(employeeTeam.getProjetoObraId()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"A equipe precisa pertencer a esta obra.");}
+            Long previousProjectId=employee.getProjetoObraId();
+            Long previousTeamId=employee.getEquipeId();
             var before=rhHistory.snapshot(employee);employee.setProjetoObraId(id);if(selectedTeam!=null)employee.setEquipeId(selectedTeam);
             rhHistory.record(employee,before,actor,r.motivo());updated++;
+            if(!Objects.equals(previousProjectId,employee.getProjetoObraId()) || !Objects.equals(previousTeamId,employee.getEquipeId())) {
+                var team=employee.getEquipeId()==null?null:em.find(EquipeTrabalhoEntity.class,employee.getEquipeId());
+                String teamLabel=team==null?"":" na equipe "+team.getNomeEquipe();
+                String message="Funcionário "+employee.getNome()+" vinculado"+teamLabel+" ao projeto "+project.getNome()+".";
+                String eventKey="rh:vinculo:"+employee.getId()+":"+UUID.randomUUID();
+                notifications.notifyProject(id,actor,eventKey,message,Set.of("SUPER_ADMIN","RH","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));
+                if(employee.getUsuarioId()!=null && !employee.getUsuarioId().equals(actor)) notifications.sendOnce(employee.getUsuarioId(),eventKey+":funcionario","Você foi vinculado"+teamLabel+" ao projeto "+project.getNome()+".");
+            }
         }
         em.persist(LogAuditoriaEntity.builder().empresaId(tenant()).usuarioId(actor).acao("VINCULAR_RESPONSAVEIS_OBRA").entidadeAfetada("projeto_obra").entidadeId(project.getId()).build());
         return Map.of("vinculados",updated);

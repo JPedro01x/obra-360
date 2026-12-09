@@ -6,6 +6,8 @@ O navegador autenticado abre `GET /api/v1/workspace/eventos` com o token Bearer 
 
 O cliente tenta reconectar com espera progressiva quando perde a conexão. Ao reconectar, solicita uma atualização das telas abertas. Se a sessão expirar, remove o token local e encerra a conexão. A conexão é encerrada ao sair da sessão ou desmontar a área de trabalho.
 
+Eventos SSE recebidos em sequência são agrupados por 150 ms antes de atualizar as telas, evitando consultas repetidas durante gravações em lote. A sincronização após reconexão continua imediata para recuperar eventos que possam ter sido perdidos.
+
 ## Edições em andamento
 
 Telas com rascunho local não devem descartar o que ainda não foi salvo. O modelador conserva seu controle de revisão e conflito. Medições e rascunhos BIM guardam a atualização pendente e permitem carregá-la depois que a pessoa salvar ou descartar sua edição. Outras telas que não mantêm formulários editáveis recarregam os dados ao receber o sinal.
