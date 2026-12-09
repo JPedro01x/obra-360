@@ -9,6 +9,7 @@ public class NotificacaoEntity {
     @Column(name="empresa_id",nullable=false) private Long empresaId;
     @Column(name="usuario_id",nullable=false) private Long usuarioId;
     @Column(nullable=false,length=500) private String mensagem;
+    @Column(name="chave_evento",length=180) private String chaveEvento;
     @Column(name="criado_em",nullable=false) private OffsetDateTime criadoEm;
     @Column(name="lido_em") private OffsetDateTime lidoEm;
 }

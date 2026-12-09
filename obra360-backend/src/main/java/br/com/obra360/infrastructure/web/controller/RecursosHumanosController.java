@@ -29,6 +29,7 @@ public class RecursosHumanosController {
     private final br.com.obra360.application.service.RhHistoricoService historico;
     private final br.com.obra360.application.service.AcessoFuncionarioService acessos;
     private final br.com.obra360.application.service.PlanningDates dates;
+    private final br.com.obra360.application.service.NotificacaoService notifications;
     private static final Map<String,Class<? extends RhBase>> TYPES=Map.of(
         "estrutura",RhEstruturaEntity.class,"funcionarios",RhFuncionarioEntity.class,"ponto",RhPontoEntity.class,
         "afastamentos",RhAfastamentoEntity.class,"beneficios",RhBeneficioEntity.class,"folhas",RhFolhaEntity.class,
@@ -47,7 +48,17 @@ public class RecursosHumanosController {
         if(id==null){try{T e=type.getDeclaredConstructor().newInstance();e.setEmpresaId(tenant());return e;}catch(ReflectiveOperationException e){throw new IllegalStateException(e);}}
         T e=own(type,id);if(e.getVersao()!=version)conflict("Registro alterado por outra sessão. Atualize antes de salvar.");return e;
     }
-    private <T extends RhBase> T save(T e,Authentication a){boolean fresh=e.getId()==null;if(fresh)em.persist(e);em.flush();audit(fresh?"RH_CADASTRAR":"RH_ATUALIZAR",e,a);return e;}
+    private <T extends RhBase> T save(T e,Authentication a){boolean fresh=e.getId()==null;if(fresh)em.persist(e);em.flush();audit(fresh?"RH_CADASTRAR":"RH_ATUALIZAR",e,a);
+        if(fresh&&e instanceof RhFuncionarioEntity f&&"ATIVO".equals(f.getSituacao())){
+            Long actor=Long.valueOf(a.getName());String message="Novo funcionário admitido: "+f.getNome()+".";
+            if(f.getProjetoObraId()!=null){var project=operation.project(f.getProjetoObraId());String teamName="";
+                if(f.getEquipeId()!=null){var team=operation.team(f.getEquipeId());if(!Objects.equals(team.getProjetoObraId(),project.getId()))throw bad("A equipe do funcionário deve pertencer ao projeto informado.");teamName=" na equipe "+team.getNomeEquipe();}
+                message="Novo funcionário admitido: "+f.getNome()+teamName+" no projeto "+project.getNome()+".";
+                notifications.notifyProject(project.getId(),actor,"rh:funcionario:"+f.getId()+":admitido",message,Set.of("SUPER_ADMIN","RH","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));
+            }else notifications.notifyCompanyProfiles(actor,"rh:funcionario:"+f.getId()+":admitido",message,Set.of("SUPER_ADMIN","RH"));
+            if(f.getUsuarioId()!=null)notifications.sendOnce(f.getUsuarioId(),"rh:funcionario:"+f.getId()+":acesso","Seu cadastro de funcionário foi criado. A equipe de administração orientará seu primeiro acesso.");
+        }
+        return e;}
     private RhFuncionarioEntity employee(Long id){return own(RhFuncionarioEntity.class,id);}
     private RhFuncionarioEntity activeEmployee(Long id){var e=employee(id);if(!"ATIVO".equals(e.getSituacao()))conflict("Funcionário desligado ou inativo.");return e;}
     private void employmentDate(RhFuncionarioEntity e,LocalDate date){if(date.isBefore(e.getAdmissao())||(e.getDesligamento()!=null&&date.isAfter(e.getDesligamento())))throw bad("Data fora do vínculo do funcionário.");}

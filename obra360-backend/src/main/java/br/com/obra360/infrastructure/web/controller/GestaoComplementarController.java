@@ -24,6 +24,7 @@ public class GestaoComplementarController {
     private final br.com.obra360.application.service.PlanningDates dates;
     private final br.com.obra360.application.service.QualidadeService qualityService;
     private final br.com.obra360.application.service.GarantiaWorkflowService warrantyService;
+    private final br.com.obra360.application.service.NotificacaoService notifications;
     private void audit(String action,String entity,Long id,Authentication a) { operation.audit(action,entity,id,Long.valueOf(a.getName())); }
     @PostMapping("/cronograma") @ResponseStatus(HttpStatus.CREATED)
     public EtapaCronogramaEntity stage(@Valid @RequestBody StageRequest r,Authentication a) {
@@ -34,7 +35,8 @@ public class GestaoComplementarController {
         dates.newPeriod(r.dataInicioPrevista(),r.dataFimPrevista());
         var e=EtapaCronogramaEntity.builder().projetoObraId(r.projetoObraId()).nomeEtapa(r.nomeEtapa().trim()).ordemExecucao(r.ordemExecucao())
             .dataInicioPrevista(r.dataInicioPrevista()).dataFimPrevista(r.dataFimPrevista()).percentualExecutado(BigDecimal.ZERO).build();
-        em.persist(e);audit("CRIAR_ETAPA","etapa_cronograma",e.getId(),a);return e;
+        em.persist(e);audit("CRIAR_ETAPA","etapa_cronograma",e.getId(),a);
+        var project=operation.project(e.getProjetoObraId());notifications.notifyProject(project.getId(),Long.valueOf(a.getName()),"cronograma:"+e.getId()+":criada","Nova etapa no cronograma de "+project.getNome()+": "+e.getNomeEtapa()+".",java.util.Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));return e;
     }
     @PatchMapping("/cronograma/{id}")
     public EtapaCronogramaEntity updateStage(@PathVariable Long id,@Valid @RequestBody StageUpdate r,Authentication a) {
@@ -60,7 +62,10 @@ public class GestaoComplementarController {
         operation.project(e.getProjetoObraId());
         if(r.percentualExecutado().compareTo(e.getPercentualExecutado())<0)
             throw new ResponseStatusException(HttpStatus.CONFLICT,"O avanço da etapa não pode regredir. Registre uma revisão antes de corrigir um percentual aprovado.");
-        e.setPercentualExecutado(r.percentualExecutado());audit("ATUALIZAR_PROGRESSO","etapa_cronograma",id,a);return e;
+        BigDecimal previous=e.getPercentualExecutado();e.setPercentualExecutado(r.percentualExecutado());audit("ATUALIZAR_PROGRESSO","etapa_cronograma",id,a);
+        for(int milestone:new int[]{25,50,75,100})if(previous.compareTo(BigDecimal.valueOf(milestone))<0&&r.percentualExecutado().compareTo(BigDecimal.valueOf(milestone))>=0){
+            var project=operation.project(e.getProjetoObraId());notifications.notifyProject(project.getId(),Long.valueOf(a.getName()),"cronograma:"+id+":marco:"+milestone,"Etapa "+e.getNomeEtapa()+" do projeto "+project.getNome()+" atingiu "+milestone+"%.",java.util.Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));
+        }return e;
     }
     @PostMapping(value="/qualidade",consumes="application/json") @ResponseStatus(HttpStatus.CREATED)
     public OcorrenciaQualidadeEntity quality(@Valid @RequestBody QualityRequest r,Authentication a) {

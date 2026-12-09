@@ -15,7 +15,8 @@ import java.util.*;
 public class ComprasService {
     private final EntityManager em;
     private final OperacaoService operations;
-    public ComprasService(EntityManager em,OperacaoService operations) {this.em=em;this.operations=operations;}
+    private final NotificacaoService notifications;
+    public ComprasService(EntityManager em,OperacaoService operations,NotificacaoService notifications) {this.em=em;this.operations=operations;this.notifications=notifications;}
     private Long tenant() {return Objects.requireNonNull(TenantContext.getCurrentTenant());}
     private ResponseStatusException conflict(String message) {return new ResponseStatusException(HttpStatus.CONFLICT,message);}
     private RequisicaoCompraEntity find(Long id) {
@@ -28,10 +29,10 @@ public class ComprasService {
     }
     public RequisicaoCompraEntity create(Long itemId,BigDecimal quantity,String reason,Long actor) {
         // Serialize the reference check against a concurrent deletion of an unused item.
-        operations.stock(itemId,true);
+        var item=operations.stock(itemId,true);
         var r=new RequisicaoCompraEntity();r.setEmpresaId(tenant());r.setItemEstoqueId(itemId);r.setQuantidade(quantity);
         r.setJustificativa(reason.trim());r.setSolicitanteId(actor);r.setStatus("COTACAO");r.setDataCriacao(OffsetDateTime.now());
-        em.persist(r);operations.audit("CRIAR_REQUISICAO","requisicao_compra",r.getId(),actor);return r;
+        em.persist(r);operations.audit("CRIAR_REQUISICAO","requisicao_compra",r.getId(),actor);notify(r,actor,"criada","Nova requisição de compra para "+item.getNome()+" no projeto "+operations.project(item.getProjetoObraId()).getNome()+".");return r;
     }
     public CotacaoB2BEntity proposal(Long id,Long supplierId,BigDecimal total,int days,Long actor) {
         var r=find(id);state(r,"COTACAO");
@@ -51,7 +52,7 @@ public class ComprasService {
         if(q==null || !tenant().equals(q.getEmpresaId()) || !id.equals(q.getRequisicaoCompraId()))
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         r.setCotacaoSelecionadaId(quoteId);r.setStatus("APROVACAO");
-        operations.audit("SELECIONAR_PROPOSTA","requisicao_compra",id,actor);return r;
+        operations.audit("SELECIONAR_PROPOSTA","requisicao_compra",id,actor);notify(r,actor,"APROVACAO","Requisição de compra "+id+" aguarda aprovação.");return r;
     }
     public RequisicaoCompraEntity approve(Long id,String level,Long actor) {
         var r=find(id);state(r,"APROVACAO");var user=operations.member(actor);
@@ -73,13 +74,14 @@ public class ComprasService {
         if(r.getAprovadorGestaoId()!=null && r.getAprovadorFinanceiroId()!=null) r.setStatus("APROVADO");
         operations.audit("APROVAR_COMPRA_"+level, "requisicao_compra", id, actor,
             "{\"materialId\":" + r.getItemEstoqueId() + ",\"quantidade\":" + r.getQuantidade().toPlainString() + "}");
+        if("APROVADO".equals(r.getStatus()))notify(r,actor,"APROVADO","Requisição de compra "+id+" recebeu as aprovações necessárias.");
         return r;
     }
     public RequisicaoCompraEntity issue(Long id,Long actor) {
         var r=find(id);state(r,"APROVADO");r.setNumeroPedido("PC-"+r.getEmpresaId()+"-"+id);r.setStatus("PEDIDO");
         var quotes=em.createQuery("select c from CotacaoB2BEntity c where c.requisicaoCompraId=:id",CotacaoB2BEntity.class).setParameter("id",id).getResultList();
         for(var q:quotes) q.setStatusCotacao(q.getId().equals(r.getCotacaoSelecionadaId())?"APROVADO":"REJEITADO");
-        operations.audit("EMITIR_PEDIDO","requisicao_compra",id,actor);return r;
+        operations.audit("EMITIR_PEDIDO","requisicao_compra",id,actor);notify(r,actor,"PEDIDO","Pedido de material "+r.getNumeroPedido()+" emitido.");return r;
     }
     public RequisicaoCompraEntity receive(Long id,Long actor) {
         var r=find(id);
@@ -93,13 +95,19 @@ public class ComprasService {
         var movement=operations.purchaseReceipt(item.getId(),r.getQuantidade(),q.getValorProposta(),UUID.randomUUID().toString(),actor);
         item.setCustoUnitarioMedio(average);
         r.setMovimentacaoId(movement.getId());r.setStatus("RECEBIDO");r.setDataRecebimento(OffsetDateTime.now());
-        operations.audit("RECEBER_PEDIDO","requisicao_compra",id,actor);return r;
+        operations.audit("RECEBER_PEDIDO","requisicao_compra",id,actor);notify(r,actor,"RECEBIDO","Materiais da requisição "+id+" recebidos e registrados no estoque.");return r;
     }
     public RequisicaoCompraEntity cancel(Long id,Long actor) {
         var r=find(id);
         if(Set.of("RECEBIDO","CANCELADO").contains(r.getStatus())) throw conflict("Compra recebida ou cancelada não aceita cancelamento.");
         for(var q:em.createQuery("select c from CotacaoB2BEntity c where c.requisicaoCompraId=:id",CotacaoB2BEntity.class).setParameter("id",id).getResultList())
             q.setStatusCotacao("REJEITADO");
-        r.setStatus("CANCELADO");operations.audit("CANCELAR_COMPRA","requisicao_compra",id,actor);return r;
+        r.setStatus("CANCELADO");operations.audit("CANCELAR_COMPRA","requisicao_compra",id,actor);notify(r,actor,"CANCELADO","Requisição de compra "+id+" cancelada.");return r;
+    }
+
+    private void notify(RequisicaoCompraEntity request,Long actor,String stage,String message) {
+        var item=operations.stock(request.getItemEstoqueId(),false);Long projectId=item.getProjetoObraId();String projectName=operations.project(projectId).getNome();
+        notifications.notifyProject(projectId,actor,"compra:"+request.getId()+":"+stage,message+" Projeto: "+projectName+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","ALMOXARIFE","FINANCEIRO","INCORPORADOR"));
+        notifications.sendOnce(request.getSolicitanteId(),"compra:"+request.getId()+":"+stage,"Sua requisição de compra "+request.getId()+" foi atualizada: "+stage+".");
     }
 }

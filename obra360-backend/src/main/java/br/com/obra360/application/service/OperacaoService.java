@@ -17,6 +17,7 @@ public class OperacaoService {
     private final EntityManager em;
     private final PlanningDates dates;
     private final MensageriaOrdensService mensageria;
+    private final NotificacaoService notifications;
     private Long tenant() { return Objects.requireNonNull(TenantContext.getCurrentTenant()); }
     public void audit(String action,String entity,Long id,Long actor) {
         audit(action, entity, id, actor, null);
@@ -64,7 +65,9 @@ public class OperacaoService {
         if(!Set.of("SUPER_ADMIN","ENGENHEIRO","GERENTE_OBRA","MESTRE_OBRA").contains(u.getPerfil())) throw invalid("O líder deve ter perfil de gestão ou execução de obra.");
         var t=EquipeTrabalhoEntity.builder().projetoObraId(projectId).liderEncarregadoId(leader).nomeEquipe(name.trim())
             .especialidade(specialty.trim()).quantidadeOperarios(count).build();
-        em.persist(t);audit("CRIAR_EQUIPE","equipe_trabalho",t.getId(),actor); return t;
+        em.persist(t);audit("CRIAR_EQUIPE","equipe_trabalho",t.getId(),actor);
+        notifications.notifyProject(projectId,actor,"equipe:"+t.getId()+":criada","Nova equipe "+t.getNomeEquipe()+" vinculada ao projeto "+project(projectId).getNome()+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA","RH"));
+        notifications.sendOnce(leader,"equipe:"+t.getId()+":lider","Você foi definido como responsável pela equipe "+t.getNomeEquipe()+".");return t;
     }
     public EquipeTrabalhoEntity updateTeam(Long id,String name,String specialty,int count,Long actor) {
         var t=team(id);
@@ -127,6 +130,9 @@ public class OperacaoService {
             .codigoProtocolo("OS-"+UUID.randomUUID().toString().replace("-","").substring(0,24).toUpperCase(Locale.ROOT))
             .prioridade(priority).statusOs("ABERTO").dataAbertura(now).dataLimiteSla(deadline).exigeMaterial(requiresMaterial).build();
         em.persist(o);audit("CRIAR_ORDEM","solicitacao_servico",o.getId(),actor);
+        Long projectId=c.getProjetoObraId();String projectName=project(projectId).getNome();
+        notifications.notifyProject(projectId,actor,"ordem:"+o.getId()+":criada","Nova ordem de serviço "+o.getCodigoProtocolo()+" criada para "+projectName+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA","ALMOXARIFE"));
+        notifications.sendOnce(t.getLiderEncarregadoId(),"ordem:"+o.getId()+":lider:atribuida","Nova ordem de serviço "+o.getCodigoProtocolo()+" atribuída à equipe "+t.getNomeEquipe()+" no projeto "+projectName+".");
         mensageria.registrar(tenant(),t.getLiderEncarregadoId(),o);return o;
     }
     public SolicitacaoServicoEntity changeOrder(Long id,String status,Long actor) {
@@ -142,7 +148,10 @@ public class OperacaoService {
         }
         o.setStatusOs(status);
         if(Set.of("CONCLUIDO","CANCELADO").contains(status)) o.setDataEncerramento(OffsetDateTime.now());
-        audit("ORDEM_"+status,"solicitacao_servico",id,actor);return o;
+        audit("ORDEM_"+status,"solicitacao_servico",id,actor);
+        var c=contract(o.getContratoServicoId());Long projectId=c.getProjetoObraId();String projectName=project(projectId).getNome();
+        notifications.notifyProject(projectId,actor,"ordem:"+id+":status:"+status,"Ordem de serviço "+o.getCodigoProtocolo()+" do projeto "+projectName+" alterada para "+status+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA","ALMOXARIFE"));
+        var t=team(o.getEquipeTrabalhoId());notifications.sendOnce(t.getLiderEncarregadoId(),"ordem:"+id+":status:"+status,"Ordem de serviço "+o.getCodigoProtocolo()+" alterada para "+status+".");return o;
     }
     private void validateMaterials(SolicitacaoServicoEntity order) {
         if(order.isExigeMaterial() && em.createQuery("select count(c) from ConsumoOrdemEntity c where c.ordemServicoId=:id",Long.class)
@@ -155,7 +164,8 @@ public class OperacaoService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"A justificativa é exclusiva para OS em andamento e atrasada.");
         if(reason==null || reason.trim().length()<10 || reason.trim().length()>2000) throw invalid("Informe justificativa entre 10 e 2000 caracteres.");
         o.setJustificativaAtraso(reason.trim());o.setSolicitanteEncerramentoId(actor);o.setAprovadorEncerramentoId(null);
-        audit("SOLICITAR_ENCERRAMENTO","solicitacao_servico",id,actor);return o;
+        audit("SOLICITAR_ENCERRAMENTO","solicitacao_servico",id,actor);
+        Long projectId=contract(o.getContratoServicoId()).getProjetoObraId();notifications.notifyProject(projectId,actor,"ordem:"+id+":encerramento:solicitado","A ordem de serviço "+o.getCodigoProtocolo()+" está atrasada e aguarda aprovação de encerramento.",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO"));return o;
     }
     public SolicitacaoServicoEntity approveLateClosure(Long id,Long actor) {
         var approver=member(actor);
@@ -169,7 +179,8 @@ public class OperacaoService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Não há solicitação de encerramento pendente.");
         if(actor.equals(o.getSolicitanteEncerramentoId())) throw new ResponseStatusException(HttpStatus.CONFLICT,"Outra pessoa deve aprovar o encerramento.");
         validateMaterials(o);o.setAprovadorEncerramentoId(actor);o.setStatusOs("CONCLUIDO");o.setDataEncerramento(OffsetDateTime.now());
-        audit("APROVAR_ENCERRAMENTO","solicitacao_servico",id,actor);return o;
+        audit("APROVAR_ENCERRAMENTO","solicitacao_servico",id,actor);
+        var c=contract(o.getContratoServicoId());Long projectId=c.getProjetoObraId();notifications.notifyProject(projectId,actor,"ordem:"+id+":status:CONCLUIDO","Encerramento aprovado para a ordem de serviço "+o.getCodigoProtocolo()+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));return o;
     }
     public ContratoServicoEntity contractState(Long id,boolean active,Long actor) {
         var c=em.find(ContratoServicoEntity.class,id,LockModeType.PESSIMISTIC_WRITE);
@@ -202,7 +213,8 @@ public class OperacaoService {
             if(!contract(order.getContratoServicoId()).getProjetoObraId().equals(item.getProjetoObraId())) throw invalid("Material e ordem devem pertencer à mesma obra.");
             if(quantity.stripTrailingZeros().scale()>3) throw invalid("O consumo permite até três casas decimais.");
         }
-        BigDecimal balance=type.equals("ENTRADA")?item.getQuantidadeAtual().add(quantity):item.getQuantidadeAtual().subtract(quantity);
+        BigDecimal oldBalance=item.getQuantidadeAtual();
+        BigDecimal balance=type.equals("ENTRADA")?oldBalance.add(quantity):oldBalance.subtract(quantity);
         if(balance.signum()<0) throw new ResponseStatusException(HttpStatus.CONFLICT,"Saldo insuficiente para esta saída.");
         if(balance.compareTo(new BigDecimal("99999999.9999"))>0) throw invalid("Saldo excede o limite do cadastro.");
         BigDecimal value=receivedTotal!=null?receivedTotal:quantity.multiply(item.getCustoUnitarioMedio()).setScale(2,RoundingMode.HALF_UP);
@@ -214,6 +226,8 @@ public class OperacaoService {
             .quantidadeUtilizada(quantity).custoTotalInsumo(value).build());
         audit("MOVIMENTAR_"+type, "movimentacao_estoque", movement.getId(), actor,
             "{\"materialId\":" + stockId + ",\"quantidade\":" + quantity.toPlainString() + "}");
+        if(balance.signum()==0 && oldBalance.signum()>0) notifications.notifyProject(item.getProjetoObraId(),actor,"estoque:"+stockId+":"+key+":zerado","Material "+item.getNome()+" chegou a zero no projeto "+project(item.getProjetoObraId()).getNome()+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA","ALMOXARIFE"));
+        else if(oldBalance.compareTo(item.getEstoqueMinimo())>0 && balance.compareTo(item.getEstoqueMinimo())<=0) notifications.notifyProject(item.getProjetoObraId(),actor,"estoque:"+stockId+":"+key+":minimo","Estoque baixo: "+item.getNome()+" ficou com "+balance.toPlainString()+" "+item.getUnidadeMedida()+" no projeto "+project(item.getProjetoObraId()).getNome()+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA","ALMOXARIFE"));
         return movement;
     }
 }

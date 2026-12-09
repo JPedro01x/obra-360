@@ -32,6 +32,7 @@ public class WorkspaceController {
     private final br.com.obra360.application.service.PlanningDates dates;
     private final br.com.obra360.application.service.DetalhesCadastroService details;
     private final HistoricoAtividadesService history;
+    private final br.com.obra360.application.service.NotificacaoService notifications;
     private static final String PROJECT_SCOPE = "e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)";
     private static final Map<String, String> QUERIES = Map.ofEntries(
         Map.entry("acessos", "from AcessoExternoEntity e where e.empresaId = :tenant"),
@@ -241,6 +242,7 @@ public class WorkspaceController {
         em.persist(project);
         em.persist(LogAuditoriaEntity.builder().empresaId(TenantContext.getCurrentTenant()).usuarioId(Long.valueOf(auth.getName()))
             .acao("CRIAR_PROJETO").entidadeAfetada("projeto_obra").entidadeId(project.getId()).build());
+        notifications.notifyProject(project.getId(),Long.valueOf(auth.getName()),"projeto:"+project.getId()+":criado","Novo projeto criado: "+project.getNome()+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","ARQUITETO","MESTRE_OBRA","ALMOXARIFE","INCORPORADOR"));
         return project;
     }
 
@@ -260,8 +262,14 @@ public class WorkspaceController {
         dates.changedPeriod(r.dataInicio(),r.dataPrevisaoFim(),p.getDataInicio(),p.getDataPrevisaoFim());
         var engineer=em.find(UsuarioEntity.class,r.engenheiroResponsavelId());
         if(engineer==null || !p.getEmpresaId().equals(engineer.getEmpresaId()) || !Boolean.TRUE.equals(engineer.getAtivo()) || !Set.of("ENGENHEIRO","GERENTE_OBRA").contains(engineer.getPerfil()) || r.dataPrevisaoFim().isBefore(r.dataInicio())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        p.setNome(r.nome().trim());p.setEngenheiroResponsavelId(r.engenheiroResponsavelId());p.setVgvEstimado(r.vgvEstimado());p.setAreaTotalM2(r.areaTotalM2());p.setDataInicio(r.dataInicio());p.setDataPrevisaoFim(r.dataPrevisaoFim());
-        em.persist(LogAuditoriaEntity.builder().empresaId(p.getEmpresaId()).usuarioId(Long.valueOf(a.getName())).acao("ATUALIZAR_PROJETO").entidadeAfetada("projeto_obra").entidadeId(id).build());return p;
+        Long oldEngineer=p.getEngenheiroResponsavelId();p.setNome(r.nome().trim());p.setEngenheiroResponsavelId(r.engenheiroResponsavelId());p.setVgvEstimado(r.vgvEstimado());p.setAreaTotalM2(r.areaTotalM2());p.setDataInicio(r.dataInicio());p.setDataPrevisaoFim(r.dataPrevisaoFim());
+        em.persist(LogAuditoriaEntity.builder().empresaId(p.getEmpresaId()).usuarioId(Long.valueOf(a.getName())).acao("ATUALIZAR_PROJETO").entidadeAfetada("projeto_obra").entidadeId(id).build());
+        if(!Objects.equals(oldEngineer,p.getEngenheiroResponsavelId())){
+            String event="projeto:"+id+":responsavel:"+oldEngineer+":"+p.getEngenheiroResponsavelId();
+            notifications.sendOnce(oldEngineer,event+":anterior","Sua responsabilidade pelo projeto "+p.getNome()+" foi encerrada.");
+            notifications.notifyProject(id,Long.valueOf(a.getName()),event+":novo","Você foi definido como engenheiro responsável pelo projeto "+p.getNome()+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO"));
+        }
+        return p;
     }
 
     public record ProjectRequest(@NotBlank @Size(max = 150) String nome, @NotNull @Positive Long engenheiroResponsavelId,

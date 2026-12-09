@@ -46,7 +46,7 @@ public class QualidadeService {
         em.persist(occurrence);
         if(photo!=null && !photo.isEmpty()) attach(occurrence.getId(),photo,actor);
         operations.audit("REGISTRAR_OCORRENCIA","ocorrencia_qualidade",occurrence.getId(),actor);
-        notifications.send(responsible,"Nova ocorrência de qualidade atribuída a você: "+title.trim()+".");return occurrence;
+        notifications.sendOnce(responsible,"qualidade:"+occurrence.getId()+":atribuida","Nova ocorrência de qualidade atribuída a você: "+title.trim()+".");return occurrence;
     }
     public OcorrenciaQualidadeEntity state(Long id,String state,Long actor) {
         var occurrence=own(id);
@@ -54,7 +54,8 @@ public class QualidadeService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Uma ocorrência resolvida não pode ser reaberta por esta operação.");
         if("RESOLVIDO".equals(state) && Set.of("ALTA","CRITICA").contains(occurrence.getGrauSeveridade()) && evidence(id).isEmpty())
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Anexe a evidência fotográfica antes de resolver a ocorrência.");
-        occurrence.setStatusPlanoAcao(state);operations.audit("OCORRENCIA_"+state,"ocorrencia_qualidade",id,actor);return occurrence;
+        occurrence.setStatusPlanoAcao(state);operations.audit("OCORRENCIA_"+state,"ocorrencia_qualidade",id,actor);
+        notifications.sendOnce(occurrence.getResponsavelId(),"qualidade:"+id+":status:"+state,"A ocorrência de qualidade "+occurrence.getTitulo()+" foi atualizada para "+state+".");return occurrence;
     }
     public List<EvidenciaQualidadeEntity> evidence(Long id) {
         own(id);

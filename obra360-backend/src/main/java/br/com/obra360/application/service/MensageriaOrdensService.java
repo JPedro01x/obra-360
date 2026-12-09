@@ -11,7 +11,8 @@ import java.util.UUID;
 @Service
 public class MensageriaOrdensService {
     private final EntityManager em;
-    public MensageriaOrdensService(EntityManager em) { this.em=em; }
+    private final NotificacaoService notifications;
+    public MensageriaOrdensService(EntityManager em,NotificacaoService notifications) { this.em=em;this.notifications=notifications; }
 
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void registrar(Long empresa,Long destinatario,SolicitacaoServicoEntity ordem) {
@@ -31,9 +32,7 @@ public class MensageriaOrdensService {
         var user=em.find(UsuarioEntity.class,e.getUsuarioId());
         // Removed/inactive recipients must not receive notifications or block the partition.
         if(user!=null && e.getEmpresaId().equals(user.getEmpresaId()) && Boolean.TRUE.equals(user.getAtivo())) {
-            var n=new NotificacaoEntity();n.setEmpresaId(e.getEmpresaId());n.setUsuarioId(user.getId());
-            n.setMensagem("Nova ordem de serviço "+e.getProtocolo()+" atribuída à sua equipe.");
-            n.setCriadoEm(OffsetDateTime.now());em.persist(n);
+            notifications.sendOnce(user.getId(),"ordem:"+e.getOrdemId()+":lider:atribuida","Nova ordem de serviço "+e.getProtocolo()+" atribuída à sua equipe.");
         }
         // Receipt and notification commit atomically: re-delivery cannot duplicate the notification.
         e.setProcessadoEm(OffsetDateTime.now());

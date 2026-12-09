@@ -69,7 +69,7 @@ public class GarantiaWorkflowService {
             ticket.setSituacaoCobertura(!opened.isBefore(policy.getDataInicio()) && !opened.isAfter(policy.getDataFim())?"DENTRO_PRAZO":"FORA_PRAZO");
         }
         em.persist(ticket);operations.audit("ABRIR_GARANTIA","garantia_pos_venda",ticket.getId(),actor);
-        notifications.send(operations.project(unit.getProjetoObraId()).getEngenheiroResponsavelId(),"Novo chamado de garantia "+ticket.getCodigoChamado()+" para a unidade "+unit.getCodigoUnidade()+".");
+        notifications.sendOnce(operations.project(unit.getProjetoObraId()).getEngenheiroResponsavelId(),"garantia:"+ticket.getId()+":aberta","Novo chamado de garantia "+ticket.getCodigoChamado()+" para a unidade "+unit.getCodigoUnidade()+".");
         return ticket;
     }
     public GarantiaPosVendaEntity assess(Long id,String decision,String reason,Long actor) {
@@ -77,7 +77,7 @@ public class GarantiaWorkflowService {
         if(ticket.getOrdemServicoId()!=null) throw conflict("A avaliação não pode mudar após a geração da OS.");
         ticket.setSituacaoCobertura(decision);ticket.setMotivoAvaliacao(reason.trim());ticket.setAvaliadorId(actor);
         operations.audit("AVALIAR_GARANTIA_"+decision,"garantia_pos_venda",id,actor);
-        notifications.send(ticket.getUsuarioClienteId(),"A cobertura do chamado "+ticket.getCodigoChamado()+" foi avaliada: "+decision.replace('_',' ')+".");return ticket;
+        notifications.sendOnce(ticket.getUsuarioClienteId(),"garantia:"+id+":avaliacao:"+decision,"A cobertura do chamado "+ticket.getCodigoChamado()+" foi avaliada: "+decision.replace('_',' ')+".");return ticket;
     }
     public GarantiaPosVendaEntity schedule(Long id,Long responsible,OffsetDateTime date,Long actor) {
         var ticket=ticket(id);open(ticket);var user=operations.member(responsible);
@@ -85,8 +85,9 @@ public class GarantiaWorkflowService {
         if(!date.isAfter(OffsetDateTime.now())) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"A vistoria deve ser futura.");
         ticket.setVistoriaEm(date);ticket.setResponsavelVistoriaId(responsible);ticket.setStatusChamado("EM_ATENDIMENTO");
         operations.audit("AGENDAR_VISTORIA","garantia_pos_venda",id,actor);
-        notifications.send(responsible,"Vistoria agendada para o chamado "+ticket.getCodigoChamado()+" em "+date+".");
-        notifications.send(ticket.getUsuarioClienteId(),"Vistoria agendada para o chamado "+ticket.getCodigoChamado()+" em "+date+".");return ticket;
+        String event="garantia:"+id+":vistoria:"+date.toInstant();
+        notifications.sendOnce(responsible,event,"Vistoria agendada para o chamado "+ticket.getCodigoChamado()+" em "+date+".");
+        notifications.sendOnce(ticket.getUsuarioClienteId(),event,"Vistoria agendada para o chamado "+ticket.getCodigoChamado()+" em "+date+".");return ticket;
     }
     public GarantiaPosVendaEntity convert(Long id,Long contract,Long team,String priority,boolean material,Long actor) {
         var ticket=ticket(id);
@@ -110,6 +111,6 @@ public class GarantiaWorkflowService {
             ticket.setDataAtendimento(OffsetDateTime.now());
         }
         ticket.setStatusChamado(status);operations.audit("GARANTIA_"+status,"garantia_pos_venda",id,actor);
-        notifications.send(ticket.getUsuarioClienteId(),"O chamado "+ticket.getCodigoChamado()+" foi atualizado para "+status+".");return ticket;
+        notifications.sendOnce(ticket.getUsuarioClienteId(),"garantia:"+id+":status:"+status,"O chamado "+ticket.getCodigoChamado()+" foi atualizado para "+status+".");return ticket;
     }
 }
