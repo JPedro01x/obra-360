@@ -233,6 +233,53 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Keep the authenticated workspace header usable at phone widths. */
+@media (max-width: 720px) {
+  .ws-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+  }
+  .ws-header > div:first-child,
+  .ws-header > div:last-child {
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+  .ws-header > div:first-child { gap: 8px; }
+  .ws-header > div:last-child { gap: 7px; }
+  .ws-header .ws-account {
+    flex: 1 1 100%;
+    min-width: 0;
+    text-align: left;
+  }
+  .ws-header .ws-account-name { justify-content: flex-start; }
+  .ws-header .ws-account small { text-align: left; }
+  .ws-header .ws-google-link-trigger,
+  .ws-header > div:last-child > .ws-secondary {
+    flex: 0 1 auto;
+    min-height: 42px;
+  }
+}
+@media (max-width: 480px) {
+  .ws-header { padding: 12px; }
+  .ws-header > div:first-child { flex-wrap: wrap; }
+  .ws-header > div:first-child strong { flex: 1 1 calc(100% - 32px); }
+  .ws-header .ws-clock { margin-left: auto; }
+  .ws-header > div:last-child { align-items: stretch; }
+  .ws-header .ws-google-link-trigger,
+  .ws-header > div:last-child > .ws-secondary {
+    max-width: calc(50% - 4px);
+    white-space: normal;
+    text-align: center;
+  }
+  .ws-chat-layout { gap: 10px; }
+  .ws-chat-contacts,
+  .ws-chat-conversation { padding: 12px; }
+  .ws-chat-message { max-width: 92%; }
+}
 @media (max-width: 360px) {
   .access-card {
     padding: 18px;
@@ -256,6 +303,80 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 720px) {
+  .ws,
+  .ws-shell,
+  .ws-main,
+  .ws-content,
+  .business-management,
+  .rh-module,
+  .model-module {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ws-header > div {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .ws-header > div:last-child {
+    gap: 8px;
+  }
+  .ws-title-row {
+    align-items: stretch;
+  }
+  .ws-title-row > div,
+  .ws-title-row > button,
+  .ws-title-row > a {
+    max-width: 100%;
+  }
+  .ws-table-scroll,
+  .ws-table-wrap,
+  .ws-detail-table,
+  .rh-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ws-form-dialog,
+  .ws-detail-dialog.ws-form-dialog {
+    width: calc(100vw - 20px);
+    max-width: calc(100vw - 20px);
+  }
+  .ws-row-actions {
+    min-width: 0;
+  }
+  .ws-row-actions > button {
+    flex: 1 1 120px;
+  }
+  .model-canvases.view-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .ws-modal footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-modal footer > button,
+  .ws-modal footer > a {
+    width: 100%;
+  }
+  .ws-header .appearance-toggle,
+  .ws-header .ws-icon-button {
+    width: 42px;
+    min-width: 42px;
+    padding-inline: 8px;
+  }
+  .ws-stat-row strong {
+    font-size: 26px;
+    overflow-wrap: anywhere;
+  }
+  .model-canvases.view-split .model-plan,
+  .model-canvases.view-split .model-three {
+    height: clamp(250px, 50dvh, 380px);
+  }
+}
 @media (pointer: coarse) {
   .ws button,
   .ws select,
@@ -267,3 +388,4 @@
     min-height: 44px;
   }
 }
+

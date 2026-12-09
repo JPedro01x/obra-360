@@ -61,6 +61,51 @@ export function WorkspaceChat({ currentUserId }: { currentUserId: number }) {
     return () => controller.abort();
   }, [selected, refresh, workspaceRevision]);
 
+  // SSE keeps updates immediate; this small, foreground-only poll is the recovery
+  // path for proxies or browsers that silently drop a long-lived stream.
+  useEffect(() => {
+    if (selected === null) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    const syncConversation = async () => {
+      if (inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const rows = await requestApi<Message[]>(
+          `/v1/workspace/chat/mensagens?usuarioId=${selected}`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        setMessages((current) => {
+          const unchanged = current.length === rows.length && current.every((message, index) => {
+            const next = rows[index];
+            return message.id === next.id && message.conteudo === next.conteudo && message.lida === next.lida;
+          });
+          return unchanged ? current : rows;
+        });
+        if (rows.some((message) => message.destinatarioId === currentUserId && !message.lida)) {
+          await requestApi(`/v1/workspace/chat/conversas/${selected}/lidas`, {
+            method: 'PATCH',
+            signal: controller.signal,
+          });
+        }
+      } catch {
+        // Keep the last conversation visible; SSE reconnect and the next poll retry.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const timer = window.setInterval(() => void syncConversation(), 4000);
+    document.addEventListener('visibilitychange', syncConversation);
+    window.addEventListener('focus', syncConversation);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', syncConversation);
+      window.removeEventListener('focus', syncConversation);
+      controller.abort();
+    };
+  }, [selected, currentUserId]);
+
   async function send(event: FormEvent) {
     event.preventDefault();
     if (selected === null || !draft.trim() || busy) return;
@@ -125,3 +170,4 @@ export function WorkspaceChat({ currentUserId }: { currentUserId: number }) {
     </section>
   );
 }
+
