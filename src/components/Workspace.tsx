@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { WorkspaceClock } from './workspace/WorkspaceClock';
 import { loadSetupPlan, saveSetupPlan } from '../services/setupPlanDraft';
 import { ObraLoading } from './ObraLoading';
+import { BrandMark } from './BrandMark';
 import { ArchivedRecords } from './ArchivedRecords';
 import { CookiePreferences, LegalLinks, PrivacyPreferences } from './PrivacyPreferences';
 import {
@@ -142,6 +143,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
   const [loading, setLoading] = useState(false);
   const [revision, setRevision] = useState(0);
   const remoteRevision = useWorkspaceRefresh();
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [search, setSearch] = useState('');
   const [auditFilters, setAuditFilters] = useState('');
   const [collapsedPanels, setCollapsedPanels] = useState<Record<string, boolean>>({});
@@ -149,6 +151,8 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
   const [creating, setCreating] = useState(false);
   const [setupProjectId, setSetupProjectId] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
+  const [googleLinkOpen, setGoogleLinkOpen] = useState(false);
+  const [googleLinkMessage, setGoogleLinkMessage] = useState('');
   const [operation, setOperation] = useState<OperationDefinition | null>(null);
   const [evidenceId, setEvidenceId] = useState<string | null>(null);
   const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
@@ -192,7 +196,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     googleClientId: '',
     emailRecovery: false,
   });
-  const [googleLink, setGoogleLink] = useState(false);
   useEffect(() => {
     const detect = () => {
       const match = location.hash.match(/^#recuperar=([A-Za-z0-9_-]{43})$/);
@@ -211,6 +214,18 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     void connectWorkspaceRealtime(controller.signal);
     return () => controller.abort();
   }, [session]);
+
+  useEffect(() => {
+    if (!session || DEMO_MODE) {
+      setUnreadNotifications(0);
+      return;
+    }
+    const controller = new AbortController();
+    requestApi<{ naoLidas: number }>('/v1/workspace/notificacoes?page=0', { signal: controller.signal })
+      .then((result) => setUnreadNotifications(result.naoLidas))
+      .catch(() => { /* Keep the last count; the next SSE refresh or reconnect retries it. */ });
+    return () => controller.abort();
+  }, [session?.id, session?.empresa?.cnpj, remoteRevision]);
 
   useEffect(() => {
     if (remoteRevision > 0) setRevision((value) => value + 1);
@@ -647,10 +662,10 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
         <div className="ws-sidebar-heading">
           {canAccessWorkspacePage(session.perfil, homePage) ? (
             <button type="button" className="ws-brand ws-brand-home" onClick={() => setActive(homePage)} aria-label="Obra360, voltar à tela inicial">
-              <span aria-hidden="true">360</span> Obra360
+              <BrandMark /> Obra360
             </button>
           ) : (
-            <div className="ws-brand"><span>360</span> Obra360</div>
+            <div className="ws-brand"><BrandMark /> Obra360</div>
           )}
           {hasNavigation && (
             <button
@@ -738,17 +753,53 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
           </div>
           <div>
             <span className="ws-account">
-              {session.nome}
+              <span className="ws-account-name">
+                {session.nome}
+                {session.googleVinculado && (
+                  <svg
+                    className="ws-google-linked-mark"
+                    aria-label="Conta Google vinculada"
+                    role="img"
+                    viewBox="0 0 48 48"
+                  >
+                    <path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.7c3.9-3.6 6-8.9 6-15z" />
+                    <path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.7-5.1c-1.8 1.2-4 2-6.8 2-5.2 0-9.7-3.5-11.3-8.2H5.8v5.3A20 20 0 0 0 24 44z" />
+                    <path fill="#FBBC05" d="M12.7 27.8a12 12 0 0 1 0-7.6v-5.3H5.8a20 20 0 0 0 0 18.2l6.9-5.3z" />
+                    <path fill="#EA4335" d="M24 12c3 0 5.7 1 7.8 3.1l5.8-5.8A19.5 19.5 0 0 0 24 4 20 20 0 0 0 5.8 14.9l6.9 5.3C14.3 15.5 18.8 12 24 12z" />
+                  </svg>
+                )}
+              </span>
               <small>{session.perfil.replace(/_/g, ' ')}</small>
             </span>
+            {session.googleVinculado === false && (
+              <button
+                className="ws-secondary ws-google-link-trigger"
+                onClick={() => {
+                  setGoogleLinkMessage('');
+                  if (!allowGoogle) {
+                    setGoogleLinkMessage('Permita o login opcional com Google em Conta e atendimento → Preferências de cookies para continuar.');
+                    setActive('conta');
+                    return;
+                  }
+                  if (!authConfiguration.googleClientId) {
+                    setGoogleLinkMessage('O administrador ainda não configurou o login Google nesta plataforma.');
+                    return;
+                  }
+                  setGoogleLinkOpen(true);
+                }}
+              >
+                Vincular Google
+              </button>
+            )}
             <AppearanceToggle />
             <button
-              className="ws-icon-button"
-              aria-label="Notificações"
+              className="ws-icon-button ws-notification-button"
+              aria-label={unreadNotifications > 0 ? `Notificações, ${unreadNotifications} não lidas` : 'Notificações'}
               title="Notificações"
               onClick={() => setActive('notificacoes')}
             >
               <Bell size={19} />
+              {unreadNotifications > 0 && <span className="ws-notification-badge" aria-hidden="true">{unreadNotifications > 99 ? '99+' : unreadNotifications}</span>}
             </button>
             <button className="ws-secondary" onClick={() => setOperation(passwordOperation)}>
               Minha senha
@@ -756,11 +807,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
             <button className="ws-secondary" onClick={() => setActive('conta')}>
               Conta e atendimento
             </button>
-            {allowGoogle && authConfiguration.googleClientId && (
-              <button className="ws-secondary" onClick={() => setGoogleLink((v) => !v)}>
-                Vincular Google
-              </button>
-            )}
             <button
               className="ws-icon-button"
               onClick={logout}
@@ -771,19 +817,35 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
             </button>
           </div>
         </header>
-        <main className="ws-content">
-          {allowGoogle && googleLink && authConfiguration.googleClientId && (
-            <article className="ws-service-panel">
+        {googleLinkMessage && <div className="ws-google-link-message" role="status">{googleLinkMessage}</div>}
+        {googleLinkOpen && (
+          <div className="ws-google-link-backdrop" onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setGoogleLinkOpen(false);
+          }}>
+            <section className="ws-google-link-dialog" role="dialog" aria-modal="true" aria-labelledby="google-link-title">
+              <div className="ws-google-link-heading">
+                <h2 id="google-link-title">Vincular conta Google</h2>
+                <button className="ws-icon-button" aria-label="Fechar" onClick={() => setGoogleLinkOpen(false)}><X size={18} /></button>
+              </div>
+              <p>Use a conta Google com o mesmo e-mail cadastrado no Obra360.</p>
               <GoogleSignIn
                 clientId={authConfiguration.googleClientId}
-                link
-                onSuccess={() => {
-                  setGoogleLink(false);
-                  setNotice('Conta Google vinculada com sucesso.');
+                endpoint="/v1/workspace/google/vincular"
+                onSuccess={async () => {
+                  try {
+                    const updated = await requestApi<Session>('/v1/workspace/sessao');
+                    setSession(updated);
+                    setGoogleLinkOpen(false);
+                    setGoogleLinkMessage(updated.googleVinculado ? 'Conta Google vinculada com sucesso.' : 'Não foi possível confirmar a vinculação da conta Google.');
+                  } catch (e) {
+                    setGoogleLinkMessage((e as Error).message || 'Não foi possível confirmar a vinculação da conta Google.');
+                  }
                 }}
               />
-            </article>
-          )}
+            </section>
+          </div>
+        )}
+        <main className="ws-content">
           {active === 'notificacoes' ? (
             <Notifications />
           ) : active === 'arquivados' ? (
@@ -1274,7 +1336,7 @@ function SetupForm({ onComplete }: { onComplete: () => void }) {
   return (
     <main className="ws ws-setup">
       <div className="ws-brand">
-        <span>360</span>Obra360
+        <BrandMark />Obra360
       </div>
       <section className="ws-setup-card">
         <p className="ws-eyebrow">PRIMEIRO ACESSO</p>

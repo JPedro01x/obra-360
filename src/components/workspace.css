@@ -163,6 +163,27 @@
   color: var(--muted);
   background: var(--surface);
 }
+.ws-notification-button {
+  position: relative;
+}
+.ws-notification-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: #b42318;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+}
 .ws-brand {
   display: flex;
   align-items: center;
@@ -171,17 +192,13 @@
   font-weight: 750;
   letter-spacing: -0.8px;
 }
-.ws-brand > span {
+.ws-brand > .obra360-brand-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 40px;
   height: 40px;
-  background: var(--accent);
-  color: #fff;
   border-radius: 10px;
-  font-size: 18px;
-  letter-spacing: -1px;
 }
 .ws-brand-home {
   padding: 0;
@@ -466,6 +483,63 @@
   font-size: 12px;
   text-align: right;
   font-weight: 600;
+}
+.ws-account-name {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.ws-google-linked-mark {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+.ws-google-link-trigger {
+  padding: 10px 12px;
+}
+.ws-google-link-message {
+  margin: 12px 36px 0;
+  padding: 11px 14px;
+  border: 1px solid var(--success-border);
+  border-radius: 8px;
+  background: var(--success-bg);
+  color: var(--success-text);
+  font-size: 13px;
+}
+.ws-google-link-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: #0009;
+}
+.ws-google-link-dialog {
+  width: min(440px, 100%);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 72px #0005;
+}
+.ws-google-link-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ws-google-link-heading h2 {
+  font-size: 18px;
+}
+.ws-google-link-dialog > p {
+  margin-bottom: 16px;
+  color: var(--muted);
+  font-size: 13px;
 }
 .ws-account small {
   display: block;
@@ -1230,7 +1304,7 @@
     flex-wrap: wrap;
   }
 }
-.ws-chat-layout{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:16px;min-height:480px;margin-top:18px}.ws-chat-contacts,.ws-chat-conversation{border:1px solid var(--ws-border,#d6d9df);border-radius:12px;background:var(--ws-surface,#fff);padding:14px}.ws-chat-contacts{display:flex;flex-direction:column;gap:6px;max-height:620px;overflow:auto}.ws-chat-contacts button{display:flex;gap:10px;align-items:center;text-align:left;padding:10px;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer}.ws-chat-contacts button.is-selected,.ws-chat-contacts button:hover{background:var(--ws-surface-muted,#f1f3f6)}.ws-chat-contacts small{display:block;opacity:.7;font-size:.75rem}.ws-chat-conversation{display:flex;flex-direction:column;min-width:0}.ws-chat-conversation h2{font-size:1rem;margin:2px 0 12px}.ws-chat-messages{flex:1;min-height:320px;max-height:470px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:8px 4px}.ws-chat-message{max-width:min(78%,620px);align-self:flex-start;margin:0;padding:10px 12px;border-radius:12px;background:var(--ws-surface-muted,#f1f3f6);overflow-wrap:anywhere}.ws-chat-message.own{align-self:flex-end;background:#fff1e6}.ws-chat-message p{margin:0 0 5px;white-space:pre-wrap}.ws-chat-message small{display:block;text-align:right;opacity:.65;font-size:.72rem}.ws-empty{margin:auto;opacity:.65}.ws-chat-compose{display:flex;gap:10px;align-items:flex-end;border-top:1px solid var(--ws-border,#d6d9df);padding-top:12px}.ws-chat-compose textarea{flex:1;min-height:72px;max-height:160px;resize:vertical;border:1px solid var(--ws-border,#d6d9df);border-radius:8px;padding:10px;background:var(--ws-surface,#fff);color:inherit}@media(max-width:700px){.ws-chat-layout{grid-template-columns:1fr}.ws-chat-contacts{max-height:180px}.ws-chat-messages{min-height:240px}.ws-chat-compose{flex-direction:column;align-items:stretch}}
+.ws-chat-layout{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:16px;min-height:480px;margin-top:18px}.ws-chat-contacts,.ws-chat-conversation{border:1px solid var(--line,#303036);border-radius:12px;background:var(--surface,#19191c);padding:14px}.ws-chat-contacts{display:flex;flex-direction:column;gap:6px;max-height:620px;overflow:auto}.ws-chat-contacts button{display:flex;gap:10px;align-items:center;text-align:left;padding:10px;border:0;border-radius:8px;background:transparent;color:inherit;cursor:pointer}.ws-chat-contacts button.is-selected,.ws-chat-contacts button:hover{background:var(--surface-muted,#141416)}.ws-chat-contacts small{display:block;opacity:.7;font-size:.75rem}.ws-chat-conversation{display:flex;flex-direction:column;min-width:0}.ws-chat-conversation h2{font-size:1rem;margin:2px 0 12px}.ws-chat-messages{flex:1;min-height:320px;max-height:470px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:8px 4px}.ws-chat-message{max-width:min(78%,620px);align-self:flex-start;margin:0;padding:10px 12px;border-radius:12px;background:var(--surface-muted,#141416);overflow-wrap:anywhere}.ws-chat-message.own{align-self:flex-end;background:var(--accent-soft,#f973161a);color:var(--ink,#fafafa)}.ws-chat-message p{margin:0 0 5px;white-space:pre-wrap}.ws-chat-message small{display:block;text-align:right;opacity:.65;font-size:.72rem}.ws-empty{margin:auto;opacity:.65}.ws-chat-compose{display:flex;gap:10px;align-items:flex-end;border-top:1px solid var(--line,#303036);padding-top:12px}.ws-chat-compose textarea{flex:1;min-height:72px;max-height:160px;resize:vertical;border:1px solid var(--line,#303036);border-radius:8px;padding:10px;background:var(--surface,#19191c);color:inherit}@media(max-width:700px){.ws-chat-layout{grid-template-columns:1fr}.ws-chat-contacts{max-height:180px}.ws-chat-messages{min-height:240px}.ws-chat-compose{flex-direction:column;align-items:stretch}}
 .ws-setup-backdrop { z-index: 1200; }
 .ws-setup-modal { width: min(860px, calc(100vw - 48px)); max-height: min(88vh, 900px); overflow: auto; }
 .ws-setup-modal > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }

@@ -84,7 +84,7 @@ public class WorkspaceController {
         UsuarioEntity user = em.find(UsuarioEntity.class, Long.valueOf(auth.getName()));
         EmpresaEntity company = em.find(EmpresaEntity.class, TenantContext.getCurrentTenant());
         if (company == null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Empresa do usuário não encontrada.");
-        return Map.of("id", user.getId(), "nome", user.getNome(), "email", user.getEmail(), "perfil", user.getPerfil(), "empresa", company,"exigeTrocaSenha",user.isExigeTrocaSenha());
+        return Map.of("id", user.getId(), "nome", user.getNome(), "email", user.getEmail(), "perfil", user.getPerfil(), "empresa", company,"exigeTrocaSenha",user.isExigeTrocaSenha(),"googleVinculado",user.getGoogleSubject()!=null);
     }
 
     private void checkResource(String resource, Authentication auth) {

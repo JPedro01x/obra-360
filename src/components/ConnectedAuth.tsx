@@ -33,12 +33,12 @@ function loadGoogle() {
 }
 export function GoogleSignIn({
   clientId,
-  link,
   onSuccess,
+  endpoint = '/v1/auth/google',
 }: {
   clientId: string;
-  link?: boolean;
   onSuccess: (token: string) => void;
+  endpoint?: string;
 }) {
   const { resolved } = useAppearance();
   const target = useRef<HTMLDivElement>(null),
@@ -61,7 +61,7 @@ export function GoogleSignIn({
             if (!current || !result.credential) return;
             try {
               const value = await requestApi<{ token: string } | undefined>(
-                link ? '/v1/workspace/google/vincular' : '/v1/auth/google',
+                endpoint,
                 { method: 'POST', body: JSON.stringify({ credential: result.credential }) },
               );
               if (current) onSuccessRef.current(value?.token || '');
@@ -98,18 +98,13 @@ export function GoogleSignIn({
       current = false;
       observer?.disconnect();
     };
-  }, [clientId, link, resolved]);
+  }, [clientId, endpoint, resolved]);
   return (
     <div>
       <div ref={target} />
       {error && (
         <p className="ws-field-error" role="alert">
           {error}
-        </p>
-      )}
-      {link && (
-        <p className="ws-help">
-          Use a conta Google com o mesmo e-mail do seu cadastro. A vinculação não altera seu perfil.
         </p>
       )}
     </div>
