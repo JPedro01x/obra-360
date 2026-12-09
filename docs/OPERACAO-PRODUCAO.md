@@ -1,5 +1,7 @@
 # Operação de produção
 
+> **Estado da instância hospedada em 09/12/2026:** o Render marcou como `Live` o commit `5c82df6`; os logs desse início registraram conexão ao Neon, validação de 48 migrações e conexão do driver MongoDB. A instância é identificada como `obra360-demo` e está no plano gratuito. Isso comprova inicialização e health check naquela publicação, não aceite de cliente, restauração, SLA ou prontidão comercial. Consulte [STATUS-PRODUCAO-2026-12-09.md](STATUS-PRODUCAO-2026-12-09.md). As instruções Compose abaixo são para uma instalação própria e não descrevem a topologia hospedada.
+
 ## Topologia e perfis de banco
 
 O caminho suportado para o piloto é um único host com Docker Compose: o serviço `db` usa PostgreSQL 18.6; `app` executa Spring Boot no perfil `prod`, aplica as migrações Flyway e mantém os documentos no volume `documents`; `proxy` usa Caddy para HTTPS. O PostgreSQL fica somente na rede interna `database`, e apenas o proxy publica as portas 80 e 443. A aplicação não publica sua porta diretamente. O diretório local de documentos exige **uma única instância escritora**; não aumente réplicas nem compartilhe esse volume entre hosts. A rede `172.30.86.0/24` configurada no Compose precisa estar livre no host.
@@ -44,7 +46,7 @@ O cadastro de novas empresas não é público nem feito pelo administrador de ou
 - Em máquina isolada com JDK 21, Node/dependências do projeto e a pasta do bundle, execute `npm run test:preproduction -- "releases/<id>/bundle"`. Esse laboratório usa PostgreSQL embutido, TLS e dados descartáveis em loopback; não requer nem deve receber credenciais ou dados do cliente.
 - Preencha o relatório de aceite do piloto com responsáveis e evidências reais, revise os limites de segurança/privacidade e registre a janela de mudança, plano de retorno e contato de suporte. O verificador de configuração não substitui essas aprovações.
 
-**A publicação deste projeto continua pendente.** Não há host, domínio/DNS, firewall, arquivo privado de produção, SMTP decidido/homologado, segredo de produção, restauração exercitada nem aceite de cliente real fornecidos nesta cópia. Não direcione tráfego público até preencher esses pré-requisitos e completar a lista de aceite da [entrega do piloto](ENTREGA-PILOTO.md). O comando `npm run verificar:producao` informa pendências de configuração; não substitui homologação de provedor, teste de restauração, revisão independente ou aceite do cliente.
+**A publicação pelo procedimento Compose descrito nesta seção não foi comprovada nesta cópia.** A instância hospedada atual está no Render e usa Neon/MongoDB, conforme o registro acima; não transfira as configurações do Compose para ela sem verificar o ambiente. Para operação com cliente, ainda são necessários aceite real, homologação dos provedores exigidos, revisão independente, restauração exercitada, definição de suporte e conclusão da lista de aceite da [entrega do piloto](ENTREGA-PILOTO.md). O comando `npm run verificar:producao` informa pendências de configuração; não substitui essas evidências.
 
 ## Backup
 

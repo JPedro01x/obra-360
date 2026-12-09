@@ -1,5 +1,7 @@
 # Preparação do piloto — entrega técnica
 
+> **Atualização em 09/12/2026:** a instância Render `obra360-demo` está publicada no commit `5c82df6` (Live). Na inicialização, houve conexão ao Neon, validação de 48 migrações e conexão do driver MongoDB. Isso não equivale a aceite de cliente nem a prontidão comercial. Este arquivo inclui evidências e pendências históricas de novembro; use [STATUS-PRODUCAO-2026-12-09.md](STATUS-PRODUCAO-2026-12-09.md) para o estado hospedado observado nesta data. As verificações precisam ser repetidas para o commit e a configuração escolhidos para o piloto.
+
 Data: 12/11/2026. Escopo aprovado: gestão de obras, OS, compras, estoque, documentos, RH administrativo e plantas. Alterações executadas na pasta de trabalho; este relatório não constitui aprovação de cliente nem publicação comercial.
 
 ## Melhorias entregues
