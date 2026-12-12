@@ -133,7 +133,7 @@ public class OperacaoService {
         Long projectId=c.getProjetoObraId();String projectName=project(projectId).getNome();
         notifications.notifyProject(projectId,actor,"ordem:"+o.getId()+":criada","Nova ordem de serviço "+o.getCodigoProtocolo()+" criada para "+projectName+".",Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA","ALMOXARIFE"));
         notifications.sendOnce(t.getLiderEncarregadoId(),"ordem:"+o.getId()+":lider:atribuida","Nova ordem de serviço "+o.getCodigoProtocolo()+" atribuída à equipe "+t.getNomeEquipe()+" no projeto "+projectName+".");
-        mensageria.registrar(tenant(),t.getLiderEncarregadoId(),o);return o;
+        mensageria.registrar(tenant(),t.getLiderEncarregadoId(),o.getId(),o.getCodigoProtocolo());return o;
     }
     public SolicitacaoServicoEntity changeOrder(Long id,String status,Long actor) {
         var o=order(id,true);String old=o.getStatusOs();

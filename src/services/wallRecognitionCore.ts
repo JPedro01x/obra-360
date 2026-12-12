@@ -1,4 +1,4 @@
-import type { ModelElement } from './modelGeometry';
+import type { ModelElement } from '../domain/bim/modelGeometry';
 import type { PlanReference } from './planReference';
 export type WallRectangle = {
   x: number;

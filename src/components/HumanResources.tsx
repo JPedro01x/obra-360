@@ -14,8 +14,11 @@ import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import './rh.css';
 import { RhSelect } from './RhSelect';
+import { hrOptionsApi } from '../services/hrOptionsApi';
 import { RhDossie } from './RhDossie';
+import { dossierApi } from '../services/dossierApi';
 import { LaborPreparation } from './LaborPreparation';
+import { laborPreparationApi } from '../services/laborPreparationApi';
 import { localCalendarDate, planningError, planningMinimum } from '../utils/planningDates';
 
 type RecordData = Record<string, string | number | boolean | null>;
@@ -52,7 +55,7 @@ const money = (name: string, label: string): Field =>
   f(name, label, { type: 'number', min: 0, step: '0.01' });
 const employee = f('funcionarioId', 'Funcionário', { source: 'funcionarios' });
 const department = f('departamentoId', 'Departamento', { source: 'departamentos' });
-const job = f('cargoId', 'Cargo', { source: 'cargos' });
+const job = f('cargoId', 'Função / cargo', { source: 'cargos' });
 const date = (name: string, label: string, optional = false): Field =>
   f(name, label, { type: 'date', optional });
 const note = f('observacao', 'Observações (sem dados médicos sensíveis)', {
@@ -98,7 +101,7 @@ const sections: Section[] = [
       ['nome', 'Funcionário'],
       ['cpf', 'CPF protegido'],
       ['departamentoId', 'Departamento', 'departamentos'],
-      ['cargoId', 'Cargo', 'cargos'],
+      ['cargoId', 'Função / cargo', 'cargos'],
       ['admissao', 'Admissão', 'date'],
       ['situacao', 'Situação'],
     ],
@@ -461,7 +464,7 @@ function RhModal({
                     {field.optional ? ' (opcional)' : ''}
                   </span>
                   {field.source ? (
-                    <RhSelect
+                    <RhSelect lookup={hrOptionsApi}
                       field={field}
                       value={values[field.name]}
                       context={
@@ -722,6 +725,8 @@ export function HumanResources() {
   function renderValue(row: RecordData, field: string, type?: string) {
     const value = row[field];
     if (value == null || value === '') return 'Não informado';
+    if (field === 'cargoId' && row.cargoNome) return String(row.cargoNome);
+    if (field === 'departamentoId' && row.departamentoNome) return String(row.departamentoNome);
     if (typeof value === 'boolean') return value ? 'Sim' : 'Não';
     if (type === 'money') return currency(value);
     if (type === 'minutes') return `${Math.floor(Number(value) / 60)}h ${Number(value) % 60}min`;
@@ -774,9 +779,9 @@ export function HumanResources() {
         ))}
       </nav>
       {sectionId === 'trabalhista' ? (
-        <LaborPreparation />
+        <LaborPreparation labor={laborPreparationApi} lookup={hrOptionsApi} />
       ) : dossierMode ? (
-        <RhDossie key={sectionId} mode={sectionId === 'historico' ? 'historico' : 'documentos'} />
+        <RhDossie lookup={hrOptionsApi} dossier={dossierApi} key={sectionId} mode={sectionId === 'historico' ? 'historico' : 'documentos'} />
       ) : (
         <section className="rh-section" aria-labelledby="rh-section-title">
           <div className="ws-page-heading">
@@ -833,7 +838,7 @@ export function HumanResources() {
             {section.employee && (
               <label>
                 <span>Filtrar funcionário</span>
-                <RhSelect
+                <RhSelect lookup={hrOptionsApi}
                   field={{ ...employee, label: 'Filtrar funcionário', optional: true }}
                   value={employeeFilter}
                   onChange={(v) => {
@@ -846,7 +851,7 @@ export function HumanResources() {
             {sectionId === 'lancamentos' && (
               <label>
                 <span>Filtrar competência</span>
-                <RhSelect
+                <RhSelect lookup={hrOptionsApi}
                   field={f('folhaId', 'Filtrar competência', { source: 'folhas', optional: true })}
                   value={payrollFilter}
                   onChange={(v) => {
@@ -1035,7 +1040,7 @@ export function HumanResources() {
           <div className="rh-filters">
             <label>
               <span>Competência do demonstrativo</span>
-              <RhSelect
+              <RhSelect lookup={hrOptionsApi}
                 field={f('folhaId', 'Competência do demonstrativo', { source: 'folhas' })}
                 value={statementPayroll}
                 onChange={setStatementPayroll}
@@ -1043,7 +1048,7 @@ export function HumanResources() {
             </label>
             <label>
               <span>Funcionário do demonstrativo</span>
-              <RhSelect
+              <RhSelect lookup={hrOptionsApi}
                 field={{ ...employee, label: 'Funcionário do demonstrativo' }}
                 value={statementEmployee}
                 onChange={setStatementEmployee}

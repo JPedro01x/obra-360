@@ -1,4 +1,4 @@
-package br.com.obra360.application.service;
+package br.com.obra360.infrastructure.storage;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;

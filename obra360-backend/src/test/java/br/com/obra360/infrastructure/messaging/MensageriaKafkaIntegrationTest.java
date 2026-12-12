@@ -182,7 +182,12 @@ class MensageriaKafkaIntegrationTest {
     private String create(Fixture f,boolean rollback){
         try {
             TenantContext.setCurrentTenant(f.company());
-            return tx().execute(s->{operations.createOrder(f.contract(),f.team(),"Serviço de teste Kafka","MEDIA",null,f.user());
+            return tx().execute(s->{
+                var order=operations.createOrder(f.contract(),f.team(),"Serviço de teste Kafka","MEDIA",null,f.user());
+                // Simulate an outbox event for which the recipient has not yet received the notification.
+                em.createQuery("delete from NotificacaoEntity n where n.usuarioId=:user and n.empresaId=:company and n.chaveEvento=:key")
+                    .setParameter("user",f.user()).setParameter("company",f.company())
+                    .setParameter("key","ordem:"+order.getId()+":lider:atribuida").executeUpdate();
                 String id=em.createQuery("select e.id from EventoMensagemEntity e where e.empresaId=:t",String.class).setParameter("t",f.company()).getSingleResult();
                 if(rollback)s.setRollbackOnly();return id;});
         } finally {TenantContext.clear();}

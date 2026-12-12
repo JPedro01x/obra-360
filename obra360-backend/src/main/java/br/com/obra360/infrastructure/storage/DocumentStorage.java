@@ -1,5 +1,6 @@
-package br.com.obra360.application.service;
+package br.com.obra360.infrastructure.storage;
 
+import br.com.obra360.application.port.out.DocumentStoragePort;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import java.io.IOException;
@@ -8,7 +9,7 @@ import java.util.UUID;
 
 /** Private local storage; user-supplied filenames never determine disk paths. */
 @Service
-public class DocumentStorage {
+public class DocumentStorage implements DocumentStoragePort {
     private final Path root;
     @Value("${DOCUMENT_STORAGE_MAX_BYTES:10737418240}")
     private long maxBytes=10L*1024*1024*1024;

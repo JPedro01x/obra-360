@@ -1,5 +1,7 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.application.port.out.DocumentStoragePort;
+
 import br.com.obra360.domain.entity.ModeloReferenciaEntity;
 import jakarta.persistence.EntityManager;
 import jakarta.validation.constraints.*;
@@ -24,7 +26,7 @@ import java.util.Objects;
 @Service @RequiredArgsConstructor
 public class ModeloReferenciaService {
     private final EntityManager em;
-    private final DocumentStorage storage;
+    private final DocumentStoragePort storage;
 
     public ModeloReferenciaEntity find(Long id, Long tenant) {
         if (id == null) return null;

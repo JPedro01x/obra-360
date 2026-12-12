@@ -1,5 +1,7 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.application.port.out.DocumentStoragePort;
+
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.persistence.*;
@@ -20,10 +22,10 @@ import java.util.*;
 public class QualidadeService {
     private final EntityManager em;
     private final OperacaoService operations;
-    private final DocumentStorage storage;
+    private final DocumentStoragePort storage;
     private final NotificacaoService notifications;
     private final java.util.concurrent.Semaphore processingSlots=new java.util.concurrent.Semaphore(2);
-    public QualidadeService(EntityManager em,OperacaoService operations,DocumentStorage storage,NotificacaoService notifications) {
+    public QualidadeService(EntityManager em,OperacaoService operations,DocumentStoragePort storage,NotificacaoService notifications) {
         this.em=em;this.operations=operations;this.storage=storage;this.notifications=notifications;
     }
     private ResponseStatusException bad(String message) {return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}

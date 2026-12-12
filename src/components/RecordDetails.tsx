@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
+import { rowOperations, type OperationDefinition } from './OperationForms';
 import './recordDetails.css';
 
 type Value = string | number | boolean | null;
@@ -39,6 +40,8 @@ export function RecordDetails({
   onClose,
   onModel,
   onDocument,
+  role,
+  onEdit,
   canDownload,
 }: {
   target: DetailTarget;
@@ -46,6 +49,8 @@ export function RecordDetails({
   onClose: () => void;
   onModel: (project: string, model: number) => void;
   onDocument: (id: string, filename: string) => Promise<void>;
+  role: string;
+  onEdit: (operation: OperationDefinition) => void;
   canDownload: boolean;
 }) {
   const workspaceRevision = useWorkspaceRefresh();
@@ -148,6 +153,18 @@ export function RecordDetails({
           </button>
         </header>
         <div className="ws-detail-tools">
+          {data && rowOperations(current.resource, data.registro, role)
+            .filter((action) => action.title.startsWith('Editar'))
+            .map((action) => (
+              <button
+                key={action.title}
+                className="ws-primary"
+                disabled={busy || loading}
+                onClick={() => onEdit(action)}
+              >
+                {action.title}
+              </button>
+            ))}
           {history.length > 1 && (
             <button
               className="ws-secondary"

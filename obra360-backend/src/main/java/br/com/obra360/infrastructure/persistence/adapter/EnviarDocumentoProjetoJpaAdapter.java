@@ -5,7 +5,8 @@ import br.com.obra360.application.exception.TituloDocumentoVersaoDivergenteExcep
 import br.com.obra360.application.model.DocumentoProjeto;
 import br.com.obra360.application.model.NovoDocumentoProjetoUpload;
 import br.com.obra360.application.port.out.EnviarDocumentoProjetoPort;
-import br.com.obra360.application.service.DocumentStorage;
+import br.com.obra360.application.port.out.DocumentoOperacionalPort;
+import br.com.obra360.application.port.out.DocumentStoragePort;
 import br.com.obra360.application.service.OperacaoService;
 import br.com.obra360.domain.entity.DocumentoProjetoEntity;
 import br.com.obra360.domain.entity.LogAuditoriaEntity;
@@ -15,14 +16,15 @@ import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import java.io.IOException;
+import java.util.Optional;
 
 @Repository
-public class EnviarDocumentoProjetoJpaAdapter implements EnviarDocumentoProjetoPort {
+public class EnviarDocumentoProjetoJpaAdapter implements EnviarDocumentoProjetoPort, DocumentoOperacionalPort {
     private final EntityManager entityManager;
-    private final DocumentStorage storage;
+    private final DocumentStoragePort storage;
     private final OperacaoService operation;
 
-    public EnviarDocumentoProjetoJpaAdapter(EntityManager entityManager, DocumentStorage storage,
+    public EnviarDocumentoProjetoJpaAdapter(EntityManager entityManager, DocumentStoragePort storage,
         OperacaoService operation) {
         this.entityManager = entityManager;
         this.storage = storage;
@@ -73,7 +75,36 @@ public class EnviarDocumentoProjetoJpaAdapter implements EnviarDocumentoProjetoP
         return toModel(entidade);
     }
 
-    private static DocumentoProjeto toModel(DocumentoProjetoEntity entity) {
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<DocumentoProjeto> buscar(long empresaId, long id) {
+        return localizar(empresaId, id, LockModeType.NONE).map(EnviarDocumentoProjetoJpaAdapter::toModel);
+    }
+
+    @Override
+    @Transactional
+    public Arquivamento arquivar(long empresaId, long id, long autorId, String confirmacao) {
+        var documento = localizar(empresaId, id, LockModeType.PESSIMISTIC_WRITE).orElse(null);
+        if (documento == null) return Arquivamento.NAO_ENCONTRADO;
+        if (!documento.getTitulo().equals(confirmacao)) return Arquivamento.TITULO_DIVERGENTE;
+        if (!documento.isArquivado()) {
+            documento.setArquivado(true);
+            operation.audit("ARQUIVAR_DOCUMENTO", "documento_projeto", id, autorId);
+        }
+        return Arquivamento.CONCLUIDO;
+    }
+
+    private Optional<DocumentoProjetoEntity> localizar(long empresaId, long id, LockModeType lock) {
+        return entityManager.createQuery("""
+            select d from DocumentoProjetoEntity d where d.id = :id and exists (
+                select p.id from ProjetoObraEntity p where p.id = d.projetoObraId and p.empresaId = :empresaId
+            )
+            """, DocumentoProjetoEntity.class)
+            .setParameter("id", id).setParameter("empresaId", empresaId).setLockMode(lock)
+            .getResultList().stream().findFirst();
+    }
+
+    static DocumentoProjeto toModel(DocumentoProjetoEntity entity) {
         return new DocumentoProjeto(entity.getId(), entity.getProjetoObraId(), entity.getTitulo(),
             entity.getTipoDocumento(), entity.getNomeArquivo(), entity.getUrlArmazenamento(),
             entity.getHashArquivoSha256(), entity.getVersao(), entity.getDataCriacao(), entity.isArquivado());

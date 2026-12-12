@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { requestApi } from '../services/http';
-import type { ModelDraft, SavedModel } from '../services/modelGeometry';
+import type { ModelDraft, SavedModel } from '../domain/bim/modelGeometry';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
 type ServerDraft = ModelDraft & { versaoBase: number; token: string; atualizadoEm: string };

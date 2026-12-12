@@ -1,4 +1,4 @@
-import type { ModelElement, ModelFloor } from './modelGeometry';
+import type { ModelElement, ModelFloor } from '../domain/bim/modelGeometry';
 import type { PlanReference } from './planReference';
 import type { WallRectangle } from './wallRecognitionCore';
 export { wallRectangles } from './wallRecognitionCore';

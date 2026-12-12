@@ -1,12 +1,9 @@
 package br.com.obra360.domain.service;
 
-import org.springframework.stereotype.Service;
-
 /**
  * Serviço de Domínio responsável por executar a validação matemática do Dígito Verificador (DV)
  * de Chaves de Acesso de Nota Fiscal Eletrônica (NFe) com 44 dígitos utilizando o Algoritmo Módulo 11 da SEFAZ.
  */
-@Service
 public class ValidadorSefazDomainService {
 
     /**

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { requestApi } from '../services/http';
+import type { ArchivePage, ArchivePort } from '../application/archive/ArchivePort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
 const categories = [
@@ -9,9 +9,7 @@ const categories = [
   ['candidatos', 'Candidatos'], ['lancamentos', 'Lançamentos de RH'],
 ];
 
-type ArchivePage = { items: { id: number; nome: string }[]; hasNext: boolean };
-
-export function ArchivedRecords({ hrOnly }: { hrOnly: boolean }) {
+export function ArchivedRecords({ hrOnly, archive }: { hrOnly: boolean; archive: ArchivePort }) {
   const options = hrOnly ? categories.slice(-2) : categories;
   const [category, setCategory] = useState(options[0][0]);
   const [page, setPage] = useState(0);
@@ -26,22 +24,20 @@ export function ArchivedRecords({ hrOnly }: { hrOnly: boolean }) {
     const controller = new AbortController();
     setResult(undefined);
     setError(false);
-    requestApi<ArchivePage>(`/v1/workspace/arquivados/${category}?page=${page}`, { signal: controller.signal })
+    archive.list(category, page, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setResult(data); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [category, page, revision, refresh]);
+  }, [archive, category, page, revision, refresh]);
 
   async function change(item: ArchivePage['items'][number], permanent: boolean) {
     const name = permanent ? window.prompt(`Excluir permanentemente “${item.nome}”? Digite o nome exato para confirmar.`) : null;
     if (permanent && name !== item.nome) return;
     setActionError('');
     setBusy(true);
-    const path = `/v1/workspace/arquivados/${category}/${item.id}`;
     try {
-      await requestApi(permanent ? path : `${path}/restaurar`, permanent
-        ? { method: 'DELETE', body: JSON.stringify({ nome: name }) }
-        : { method: 'POST' });
+      if (permanent) await archive.permanentlyDelete(category, item.id, item.nome);
+      else await archive.restore(category, item.id);
       if (result?.items.length === 1 && page > 0) setPage(page - 1);
       setRefresh((value) => value + 1);
     } catch (cause) {

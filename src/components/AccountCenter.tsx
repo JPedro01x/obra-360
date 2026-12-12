@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, requestApi } from '../services/http';
 import { UserInvitations } from './UserInvitations';
 import { LicenseUsage } from './LicenseUsage';
+import { licenseUsageApi } from '../services/licenseUsageApi';
 import { PrivacyPreferences } from './PrivacyPreferences';
+import { privacyApi } from '../services/privacyApi';
 import { CompanyExport } from './CompanyExport';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
@@ -84,10 +86,10 @@ export function AccountCenter({ admin }: { admin: boolean }) {
   return (
     <div className="ws-service-panel ws-account-center">
       <h1>Conta e atendimento</h1>
-      <PrivacyPreferences />
+      <PrivacyPreferences privacy={privacyApi} />
       {message && <p role="status">{message}</p>}
       {admin && <UserInvitations />}
-      {admin && <LicenseUsage />}
+      {admin && <LicenseUsage license={licenseUsageApi} />}
       {admin && <CompanyExport />}
       <h2>Sessões ativas</h2>
       <p>Ao encerrar uma sessão, seu token deixa de funcionar imediatamente no servidor.</p>

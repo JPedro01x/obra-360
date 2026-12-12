@@ -1,4 +1,5 @@
 package br.com.obra360.application.service;
+import br.com.obra360.infrastructure.storage.DocumentStorage;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

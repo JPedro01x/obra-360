@@ -1,4 +1,7 @@
-package br.com.obra360.application.service;
+package br.com.obra360.infrastructure.email;
+
+import br.com.obra360.application.port.out.PasswordRecoveryMailPort;
+import br.com.obra360.application.service.IntegrationConfig;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -8,9 +11,11 @@ import org.springframework.stereotype.Service;
 import java.util.Properties;
 
 @Service @RequiredArgsConstructor @Slf4j
-public class PasswordMailSender {
+public class SmtpPasswordRecoveryMailAdapter implements PasswordRecoveryMailPort {
     private final IntegrationConfig config;
+    @Override
     public boolean available(){return config.enabled("EMAIL_ENABLED")&&config.has("SMTP_HOST","EMAIL_FROM","APP_PUBLIC_URL");}
+    @Override
     public void send(String recipient,String link){
         config.require(available(),"Recuperação por e-mail");
         JavaMailSenderImpl sender=new JavaMailSenderImpl();sender.setHost(config.get("SMTP_HOST"));

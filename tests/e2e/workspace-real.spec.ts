@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
-import { wallCells, validation, type ModelElement } from '../../src/services/modelGeometry';
-import * as topology from '../../src/services/planTopology';
-import * as rooms from '../../src/services/planRooms';
-import { parseBankCsv } from '../../src/services/bankCsv';
+import { wallCells, validation, type ModelElement } from '../../src/domain/bim/modelGeometry';
+import * as topology from '../../src/domain/bim/planTopology';
+import * as rooms from '../../src/domain/bim/planRooms';
+import { parseBankCsv } from '../../src/application/management/bankCsv';
 import { wallRectangles } from '../../src/services/wallRecognition';
 import { applyOpeningSuggestions, suggestOpenings } from '../../src/services/wallRecognitionCore';
-import { transformElement } from '../../src/services/modelTransform';
-import { diagnoseGeometry } from '../../src/services/modelDiagnostics';
-import type { ModelDraft } from '../../src/services/modelGeometry';
+import { transformElement } from '../../src/domain/bim/modelTransform';
+import { diagnoseGeometry } from '../../src/domain/bim/modelDiagnostics';
+import type { ModelDraft } from '../../src/domain/bim/modelGeometry';
 import * as THREE from 'three';
 
 // API fixtures exercise browser states; database/auth behavior is covered by the
@@ -40,6 +40,33 @@ async function authenticated(page: import('@playwright/test').Page) {
   await page.addInitScript(() => sessionStorage.setItem('obra360_access_token', 'test-token'));
   await page.route('**/api/v1/workspace/sessao', (route) => route.fulfill({ json: session }));
 }
+
+test('team chat loads and sends messages through the workspace API', async ({ page }) => {
+  await authenticated(page);
+  await page.route('**/api/v1/workspace/chat/contatos', (route) =>
+    route.fulfill({ json: [{ id: 7, nome: 'Contato de teste', perfil: 'ENGENHEIRO' }] }),
+  );
+  await page.route('**/api/v1/workspace/chat/mensagens?usuarioId=7', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route('**/api/v1/workspace/chat/conversas/7/lidas', (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.route('**/api/v1/workspace/chat/mensagens', (route) =>
+    route.fulfill({ status: 201, json: { id: 1 } }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Mensagens da equipe', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Mensagens da equipe' })).toBeVisible();
+  const draft = page.getByPlaceholder('Escreva uma mensagem');
+  await draft.fill('Mensagem de teste');
+  const sent = page.waitForRequest((request) =>
+    request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/chat/mensagens'),
+  );
+  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
+  expect((await sent).postDataJSON()).toEqual({ destinatarioId: 7, conteudo: 'Mensagem de teste' });
+  await expect(draft).toHaveValue('');
+});
 
 for (const [resource, menu, action, record] of [
   ['projetos', 'Projetos', 'Arquivar obra', { id: 91, nome: 'Obra sem vínculos' }],
@@ -86,6 +113,42 @@ for (const [resource, menu, action, record] of [
     expect(removed).toBe(true);
   });
 }
+
+test('archived workspace restores records and requires an exact name before permanent deletion', async ({ page }) => {
+  await authenticated(page);
+  await page.route('**/api/v1/workspace/registros/**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }));
+  let items = [{ id: 10, nome: 'Obra para restaurar' }, { id: 11, nome: 'Obra para excluir' }];
+  let deletions = 0;
+  const endpoint = '**/api/v1/workspace/arquivados/projetos';
+  await page.route(`${endpoint}?*`, (route) => route.fulfill({ json: { items, hasNext: false } }));
+  await page.route(`${endpoint}/10/restaurar`, (route) => {
+    expect(route.request().method()).toBe('POST');
+    items = items.filter(({ id }) => id !== 10);
+    return route.fulfill({ status: 204 });
+  });
+  await page.route(`${endpoint}/11`, (route) => {
+    expect(route.request().method()).toBe('DELETE');
+    expect(route.request().postDataJSON()).toEqual({ nome: 'Obra para excluir' });
+    deletions += 1;
+    items = items.filter(({ id }) => id !== 11);
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Arquivados', exact: true }).click();
+  const restore = page.getByRole('row', { name: /Obra para restaurar/ });
+  await restore.getByRole('button', { name: 'Desarquivar' }).click();
+  await expect(restore).toHaveCount(0);
+  const remove = page.getByRole('row', { name: /Obra para excluir/ })
+    .getByRole('button', { name: 'Excluir permanentemente' });
+  page.once('dialog', (dialog) => dialog.accept('Nome errado'));
+  await remove.click();
+  expect(deletions).toBe(0);
+  page.once('dialog', (dialog) => dialog.accept('Obra para excluir'));
+  await remove.click();
+  await expect(page.getByText('Nenhum registro arquivado nesta categoria.')).toBeVisible();
+  expect(deletions).toBe(1);
+});
 
 test('archive rejection keeps the dialog and displays the server reason', async ({
   page,
@@ -805,6 +868,46 @@ test('quality form sends JSON metadata and the selected photo together', async (
   expect(uploaded).toBe(true);
 });
 
+test('local invoice screen records stock entry and shows the updated history', async ({ page }) => {
+  await authenticated(page);
+  await page.route('**/api/v1/workspace/registros/**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }));
+  const base = '**/api/v1/workspace/notas-fiscais';
+  let registered = false;
+  const document = () => ({
+    id: 7,
+    chaveNfe: '35230912345678000195550010000001011234567891',
+    numero: 'NF-100',
+    fornecedor: 'Fornecedor teste',
+    dataEmissao: '2026-11-11',
+    valorTotal: 16,
+    status: registered ? 'ENTRADA_REGISTRADA' : 'PENDENTE_CONFERENCIA',
+    quantidadeItens: 1,
+    criadoEm: '2026-11-11T12:00:00Z',
+  });
+  await page.route(`${base}?*`, (route) =>
+    route.fulfill({ json: { items: [document()], total: 1, page: 0, size: 25 } }));
+  await page.route(`${base}/7`, (route) => route.fulfill({ json: {
+    documento: document(),
+    itens: [{ itemEstoqueId: 1, sku: 'CIM-1', nome: 'Cimento', unidadeMedida: 'saco', quantidade: 2, valorUnitario: 8, valorTotal: 16 }],
+    eventos: registered ? [{ tipo: 'ENTRADA_REGISTRADA', observacao: 'Itens conferidos', usuario: 'Administrador', criadoEm: '2026-11-11T13:00:00Z' }] : [],
+  } }));
+  await page.route(`${base}/7/registrar-entrada`, async (route) => {
+    expect(route.request().method()).toBe('POST');
+    registered = true;
+    await route.fulfill({ json: document() });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Notas fiscais', exact: true }).click();
+  await page.getByRole('button', { name: 'Detalhes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'NF-e NF-100' })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Registrar entrada', exact: true }).click();
+  await expect(page.getByText('Entrada registrada', { exact: true })).toBeVisible();
+  await expect(page.getByText('Itens conferidos')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Registrar entrada', exact: true })).toHaveCount(0);
+});
+
 test('notifications render untrusted text safely and record reading', async ({ page }) => {
   await authenticated(page);
   await page.route('**/api/v1/workspace/registros/**', (route) =>
@@ -832,7 +935,7 @@ test('notifications render untrusted text safely and record reading', async ({ p
     });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: 'Notificações', exact: true }).click();
+  await page.getByRole('button', { name: /^Notificações(?:, \d+ não lidas)?$/ }).click();
   await expect(page.getByText('<img src=x onerror=alert(1)>', { exact: true })).toBeVisible();
   await expect(page.locator('img[src="x"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Marcar como lida' }).click();
@@ -1645,7 +1748,25 @@ test('project form saves through API and reports validation errors', async ({ pa
     expect(route.request().postDataJSON().nome).toBe('Obra cadastrada');
     await route.fulfill({ status: 201, json: { id: 1 } });
   });
-  await page.route('**/projetos/1/configuracao', route => route.fulfill({ json: { etapas: [] } }));
+  const materials: { id: number; nome: string; quantidade: number; unidade: string }[] = [];
+  await page.route('**/projetos/1/configuracao', route => route.fulfill({ json: {
+    etapas: [{ etapa: 'materiais', status: 'PENDENTE', quantidade: materials.length }],
+    materiais: materials, equipes: [], cronograma: [], modelos: [],
+  } }));
+  await page.route('**/projetos/1/configuracao/materiais', async route => {
+    expect(route.request().method()).toBe('POST');
+    const material = route.request().postDataJSON();
+    expect(material).toEqual({ nome: 'Cimento', quantidade: 400, unidade: 'saco' });
+    materials.push({ id: 5, ...material });
+    await route.fulfill({ status: 201, json: materials[0] });
+  });
+  await page.route('**/projetos/1/configuracao/cep/56600000', route =>
+    route.fulfill({ json: { localidade: 'Salgueiro, PE' } }));
+  await page.route('**/projetos/1/configuracao/materiais/5/lojas', async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ localidade: 'Salgueiro, PE' });
+    await route.fulfill({ json: [{ nome: 'Loja de teste', endereco: 'Salgueiro, PE', mapa: 'https://example.com/mapa' }] });
+  });
   await page.route('**/projetos/1/configuracao/opcoes', route => route.fulfill({ json: { funcionarios: [], equipes: [] } }));
   await page.route('**/projetos/1/configuracao/equipes-disponiveis', route => route.fulfill({ json: [] }));
   await page.goto('/');
@@ -1679,6 +1800,14 @@ test('project form saves through API and reports validation errors', async ({ pa
   await page.getByLabel('Entrega prevista').fill(calendarDate(5));
   await page.getByRole('button', { name: 'Cadastrar empreendimento', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Complete os vínculos operacionais' })).toBeVisible();
+  await page.getByLabel('Material necessário').fill('Cimento');
+  await page.getByLabel('Quantidade', { exact: true }).fill('400');
+  await page.getByLabel('Unidade', { exact: true }).fill('saco');
+  await page.getByRole('button', { name: 'Adicionar à lista' }).click();
+  await page.getByLabel('CEP da obra').fill('56600000');
+  await expect(page.getByRole('button', { name: 'Buscar lojas e preços' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Buscar lojas e preços' }).click();
+  await expect(page.getByRole('link', { name: 'Loja de teste' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar configuração' }).click();
   await expect(
     page.getByText('Empreendimento cadastrado com sucesso.', { exact: true }),
@@ -2821,6 +2950,7 @@ test('account and integrations offer local files without MFA or cloud storage', 
   ).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Autenticação em duas etapas' })).toHaveCount(0);
   await expect(page.getByLabel('Código de duas etapas (se ativado)')).toHaveCount(0);
+  await expect(page.getByText('Plano: PILOTO.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Confirme sua senha')).toBeVisible();
   expect(removedRequests).toEqual([]);
   await page.getByRole('button', { name: 'Integrações', exact: true }).click();

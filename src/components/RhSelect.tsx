@@ -1,24 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { HrOption, HrOptionsPort } from '../application/hr/HrOptionsPort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-type Option = { id: number; nome: string };
-const api = <T,>(path: string, options?: RequestInit) =>
-  requestApi<T>(`/v1/workspace/rh${path}`, options);
 export function RhSelect({
   field,
   value,
   onChange,
   disabled = false,
   context,
+  lookup,
 }: {
   field: { name: string; label: string; source?: string; optional?: boolean };
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  lookup: HrOptionsPort;
   context?: { param: string; value: string; label: string };
 }) {
   const workspaceRevision = useWorkspaceRefresh();
-  const [options, setOptions] = useState<Option[]>([]);
+  const [options, setOptions] = useState<HrOption[]>([]);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,12 +33,7 @@ export function RhSelect({
     setLoading(true);
     const timer = setTimeout(
       () =>
-        api<Option[]>(
-          `/opcoes/${field.source}?q=${encodeURIComponent(query)}${context?.value ? `&${context.param}=${encodeURIComponent(context.value)}` : ''}`,
-          {
-            signal: c.signal,
-          },
-        )
+        lookup.list(field.source, query, context, c.signal)
           .then((value) => {
             if (!c.signal.aborted) {
               setOptions(value);
@@ -58,7 +52,7 @@ export function RhSelect({
       clearTimeout(timer);
       c.abort();
     };
-  }, [field.source, query, context?.param, context?.value, waiting, workspaceRevision]);
+  }, [lookup, field.source, query, context?.param, context?.value, waiting, workspaceRevision]);
   return (
     <div className="rh-select">
       <input

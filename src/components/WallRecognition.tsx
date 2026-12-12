@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { recognizeWalls } from '../services/wallRecognition';
 import { applyOpeningSuggestions, suggestOpenings } from '../services/wallRecognitionCore';
 import type { OpenPlanReference } from '../services/planReference';
-import type { ModelElement, ModelFloor } from '../services/modelGeometry';
+import type { ModelElement, ModelFloor } from '../domain/bim/modelGeometry';
 export function WallRecognition({
   reference,
   floor,

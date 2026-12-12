@@ -14,14 +14,24 @@ class MedicaoFisicaArchitectureBoundaryTest {
             Path root = SOURCE.resolve(area);
             try (var files = Files.walk(root)) {
                 for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                    String source = Files.readString(file);
-                    assertFalse(source.contains("br.com.obra360.infrastructure"), file + " imports infrastructure");
-                    assertFalse(source.contains("br.com.obra360.domain.entity"), file + " imports persistence entities");
-                    assertFalse(source.contains("jakarta.persistence"), file + " imports JPA");
-                    assertFalse(source.contains("org.springframework"), file + " imports Spring");
+                    assertIndependent(file);
                 }
             }
         }
         assertTrue(Files.exists(SOURCE.resolve("usecase/ListMedicoesFisicas.java")));
+    }
+
+    @Test void migratedServicesDoNotDependOnAdaptersOrFrameworks() throws Exception {
+        for (String service : new String[]{"ProvisionamentoService", "PlanningDates", "PasswordRecoveryService", "GoogleIdentityService", "SharedUsageLimits", "LicencaService", "MensageriaOrdensService", "CronogramaDomainService", "NfeReceiptService", "EstoqueService", "AcessoFuncionarioService", "RhHistoricoService", "ComprasService"}) {
+            assertIndependent(SOURCE.resolve("service/" + service + ".java"));
+        }
+    }
+
+    private void assertIndependent(Path file) throws Exception {
+        String source = Files.readString(file);
+        for (String dependency : new String[]{"br.com.obra360.infrastructure", "br.com.obra360.domain.entity",
+            "br.com.obra360.domain.repository", "jakarta.persistence", "org.springframework"}) {
+            assertFalse(source.contains(dependency), file + " depends on " + dependency);
+        }
     }
 }

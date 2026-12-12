@@ -1,25 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { LicenseUsagePort, LicenseUsageSnapshot } from '../application/licensing/LicenseUsagePort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-type Usage = {
-  plano: string;
-  usuariosAtivos: number;
-  convitesPendentes: number;
-  projetos: number;
-  modelos: number;
-  limiteUsuarios: number;
-  limiteProjetos: number;
-  limiteModelos: number;
-};
-export function LicenseUsage() {
+export function LicenseUsage({ license }: { license: LicenseUsagePort }) {
   const workspaceRevision = useWorkspaceRefresh();
-  const [data, setData] = useState<Usage>(),
+  const [data, setData] = useState<LicenseUsageSnapshot>(),
     [error, setError] = useState('');
   useEffect(() => {
-    requestApi<Usage>('/v1/workspace/licenca')
-      .then(setData)
-      .catch((e) => setError(e.message));
-  }, [workspaceRevision]);
+    const controller = new AbortController();
+    setError('');
+    license.usage(controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setData(result); })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+    return () => controller.abort();
+  }, [license, workspaceRevision]);
   return (
     <section>
       <h2>Plano e utilização</h2>

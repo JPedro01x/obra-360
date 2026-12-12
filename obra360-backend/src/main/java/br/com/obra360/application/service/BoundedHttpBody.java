@@ -10,12 +10,12 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 
 /** Buffers at most two million response bytes and completes only after the full body. */
-final class BoundedHttpBody {
+public final class BoundedHttpBody {
     private static final int MAX_BYTES = 2_000_000;
 
     private BoundedHttpBody() {}
 
-    static HttpResponse.BodyHandler<String> handler() {
+    public static HttpResponse.BodyHandler<String> handler() {
         return info -> new Subscriber();
     }
 

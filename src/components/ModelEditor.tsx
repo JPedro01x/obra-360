@@ -28,14 +28,15 @@ import {
   rounded,
   SavedModel,
   validation,
-} from '../services/modelGeometry';
+} from '../domain/bim/modelGeometry';
 import { ModelPlan } from './ModelPlan';
 import { ModelViewport } from './ModelViewport';
 import { ModelDiagnostics } from './ModelDiagnostics';
-import { transformElement } from '../services/modelTransform';
-import { connectWalls, syncTopology, upgrade, writeWallNodes } from '../services/planTopology';
+import { transformElement } from '../domain/bim/modelTransform';
+import { connectWalls, syncTopology, upgrade, writeWallNodes } from '../domain/bim/planTopology';
 import { PlanTools } from './PlanTools';
 import { ModelTimeline } from './ModelTimeline';
+import { modelHistoryApi } from '../services/modelHistoryApi';
 import { ModelPublication } from './ModelPublication';
 import { ModelComparison } from './ModelComparison';
 import { ModelCloudDraft } from './ModelCloudDraft';
@@ -1314,7 +1315,7 @@ export function ModelEditor({
         />
       )}
       {comparisonSource && saved && (
-        <ModelComparison
+        <ModelComparison history={modelHistoryApi}
           modelId={saved.id}
           draft={comparisonSource}
           onClose={() => setComparisonSource(null)}
@@ -2001,7 +2002,7 @@ export function ModelEditor({
             <button className="ws-secondary" onClick={() => setTimeline((value) => !value)}>
               {timeline ? 'Fechar timelapse' : 'Abrir timelapse'}
             </button>
-            {timeline && <ModelTimeline key={saved.id} modelId={saved.id} last={saved.revisao} />}
+            {timeline && <ModelTimeline history={modelHistoryApi} key={saved.id} modelId={saved.id} last={saved.revisao} />}
             {revisions.map((r) => (
               <div key={r.id}>
                 <span>

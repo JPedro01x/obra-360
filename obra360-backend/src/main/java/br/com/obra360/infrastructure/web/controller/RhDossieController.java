@@ -1,5 +1,6 @@
 package br.com.obra360.infrastructure.web.controller;
 
+import br.com.obra360.application.port.out.DocumentStoragePort;
 import br.com.obra360.application.service.*;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
@@ -26,7 +27,7 @@ import java.util.*;
 @Transactional @PreAuthorize("hasAnyRole('SUPER_ADMIN','RH')")
 public class RhDossieController {
     private final EntityManager em;
-    private final DocumentStorage storage;
+    private final DocumentStoragePort storage;
     private final OperacaoService operation;
     private final ObjectMapper mapper;
     private static final Set<String> CATEGORIES=Set.of("ADMISSAO","CONTRATO","ADITIVO","COMPROVANTE","CERTIFICADO","DESLIGAMENTO","OUTRO");

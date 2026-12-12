@@ -202,6 +202,7 @@ public class WorkspaceController {
                                     Authentication auth) {
         checkResource(resource, auth);
         if (page < 0 || page > 1000000 || size < 1 || size > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if (resource.equals("acessos")) return listExternalAccesses(TenantContext.getCurrentTenant(), page, size);
         String query = QUERIES.get(resource);
         Long tenant = TenantContext.getCurrentTenant();
         if (resource.equals("auditoria")) {
@@ -221,6 +222,31 @@ public class WorkspaceController {
             for(String field:fields)projected.put(field,bean.getPropertyValue(field));
             return projected;
         }).toList();
+        return Map.of("items", items, "total", total, "page", page, "size", size);
+    }
+
+    private Map<String,Object> listExternalAccesses(Long tenant, int page, int size) {
+        var rows = em.createQuery("""
+            select a.id, a.usuarioId, u.nome, a.perfil, a.projetoObraId, p.nome,
+                   a.unidadeImobiliariaId, unit.codigoUnidade, a.fornecedorB2bId, supplier.razaoSocial
+            from AcessoExternoEntity a
+            left join UsuarioEntity u on u.id=a.usuarioId and u.empresaId=a.empresaId
+            left join ProjetoObraEntity p on p.id=a.projetoObraId and p.empresaId=a.empresaId
+            left join UnidadeImobiliariaEntity unit on unit.id=a.unidadeImobiliariaId and unit.projetoObraId=a.projetoObraId
+            left join FornecedorB2BEntity supplier on supplier.id=a.fornecedorB2bId and supplier.empresaId=a.empresaId
+            where a.empresaId=:tenant order by a.id desc
+            """, Object[].class).setParameter("tenant", tenant)
+            .setFirstResult(page * size).setMaxResults(size).getResultList();
+        var items = rows.stream().map(row -> {
+            var item = new LinkedHashMap<String,Object>();
+            item.put("id", row[0]); item.put("usuarioId", row[1]); item.put("usuarioNome", row[2]); item.put("perfil", row[3]);
+            item.put("projetoObraId", row[4]); item.put("projetoNome", row[5]);
+            item.put("unidadeImobiliariaId", row[6]); item.put("unidadeCodigo", row[7]);
+            item.put("fornecedorB2bId", row[8]); item.put("fornecedorNome", row[9]);
+            return item;
+        }).toList();
+        Long total = em.createQuery("select count(a) from AcessoExternoEntity a where a.empresaId=:tenant", Long.class)
+            .setParameter("tenant", tenant).getSingleResult();
         return Map.of("items", items, "total", total, "page", page, "size", size);
     }
 

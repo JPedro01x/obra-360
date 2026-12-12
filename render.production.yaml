@@ -1,0 +1,63 @@
+# Blueprint de produção com documentos em disco persistente.
+# Render Free não suporta discos; este plano e o volume geram cobrança ao aplicar.
+# Use este arquivo como Blueprint Path somente após revisar plano, volume e PostgreSQL.
+services:
+  - type: web
+    name: obra360-demo
+    runtime: docker
+    plan: 0.5c-512mb
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /actuator/health/readiness
+    disk:
+      name: obra360-documentos
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: OBRA360_STORAGE_DIRECTORY
+        value: /var/data/documentos
+      - key: DOCUMENT_STORAGE_MAX_BYTES
+        value: "4294967296"
+      - key: OBRA360_AUDIT_MONGODB_URI
+        sync: false
+      - key: OBRA360_AUDIT_MONGODB_DATABASE
+        value: obra360_demo
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SETUP_ENABLED
+        value: "false"
+      - key: EMAIL_ENABLED
+        value: "true"
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_STARTTLS
+        value: "true"
+      - key: SMTP_SSL
+        value: "false"
+      - key: EMAIL_FROM
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+        value: "5"
+      - key: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
+        value: "0"
+      - key: JAVA_TOOL_OPTIONS
+        value: "-Xmx256m -XX:+ExitOnOutOfMemoryError"

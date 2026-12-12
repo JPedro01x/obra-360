@@ -1,40 +1,30 @@
 package br.com.obra360.application.service;
 
-import br.com.obra360.domain.entity.*;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.LockModeType;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import br.com.obra360.application.port.out.EventoOrdemStore;
+import br.com.obra360.application.port.out.EventoOrdemStore.Evento;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
-@Service
-public class MensageriaOrdensService {
-    private final EntityManager em;
-    private final NotificacaoService notifications;
-    public MensageriaOrdensService(EntityManager em,NotificacaoService notifications) { this.em=em;this.notifications=notifications; }
+public record MensageriaOrdensService(EventoOrdemStore store) {
+    private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
-    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public void registrar(Long empresa,Long destinatario,SolicitacaoServicoEntity ordem) {
-        var e=new EventoMensagemEntity();
-        e.setId(UUID.randomUUID().toString());e.setEmpresaId(empresa);e.setUsuarioId(destinatario);
-        e.setOrdemId(ordem.getId());e.setProtocolo(ordem.getCodigoProtocolo());
-        e.setCriadoEm(OffsetDateTime.now());e.setProximaTentativa(e.getCriadoEm());em.persist(e);
+    public void registrar(Long empresa, Long destinatario, Long ordem, String protocolo) {
+        store.registrar(new Evento(UUID.randomUUID().toString(), empresa, destinatario, ordem,
+            protocolo, OffsetDateTime.now()));
     }
 
-    /** Tenant comes from the committed outbox, never from a Kafka header or ThreadLocal. */
-    @Transactional
     public void processar(String id) {
-        if(id==null || !id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+        if (id == null || !ID.matcher(id).matches()) {
             throw new IllegalArgumentException("Identificador de evento inválido.");
-        var e=em.find(EventoMensagemEntity.class,id,LockModeType.PESSIMISTIC_WRITE);
-        if(e==null || e.getProcessadoEm()!=null) return;
-        var user=em.find(UsuarioEntity.class,e.getUsuarioId());
-        // Removed/inactive recipients must not receive notifications or block the partition.
-        if(user!=null && e.getEmpresaId().equals(user.getEmpresaId()) && Boolean.TRUE.equals(user.getAtivo())) {
-            notifications.sendOnce(user.getId(),"ordem:"+e.getOrdemId()+":lider:atribuida","Nova ordem de serviço "+e.getProtocolo()+" atribuída à sua equipe.");
         }
-        // Receipt and notification commit atomically: re-delivery cannot duplicate the notification.
-        e.setProcessadoEm(OffsetDateTime.now());
+        store.processarSePendente(id, entrega -> {
+            var evento = entrega.evento();
+            if (entrega.destinatarioAtivoNaEmpresa()) {
+                entrega.notificar("ordem:" + evento.ordemId() + ":lider:atribuida",
+                    "Nova ordem de serviço " + evento.protocolo() + " atribuída à sua equipe.");
+            }
+            entrega.registrarProcessamento(OffsetDateTime.now());
+        });
     }
 }

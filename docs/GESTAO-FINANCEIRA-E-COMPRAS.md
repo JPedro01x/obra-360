@@ -15,7 +15,7 @@ Abra **Orçamento e financeiro** e selecione uma obra pelo nome. As abas permite
 
 Os indicadores distinguem investimento aprovado, despesas comprometidas, créditos por devolução, compromissos líquidos, pagamentos, recebimentos e saldos. O saldo do orçamento considera despesas comprometidas menos créditos de devolução. Compras, contratos, consumo e títulos não são somados indiscriminadamente.
 
-**Importante:** registros anteriores de contratos, compras unitárias e folha não são convertidos automaticamente em títulos. Confira os saldos de abertura e cadastre somente obrigações/receitas ausentes, com referência à fonte, evitando duplicidade. Baixa administrativa não comprova por si só a movimentação no banco. A conciliação e a classificação precisam de conferência humana.
+**Importante:** registros anteriores de contratos, requisições unitárias já emitidas e folha não são convertidos automaticamente em títulos. Em novas emissões de requisição unitária, informe o vencimento da fatura do fornecedor; a conta a pagar usa o valor da proposta selecionada e é criada na mesma transação do pedido. Cancelar um pedido emitido cancela o título vinculado somente se não houver baixas. Confira os saldos históricos e cadastre apenas obrigações/receitas ainda ausentes, com referência à fonte, evitando duplicidade. Baixa administrativa não comprova por si só a movimentação no banco. A conciliação e a classificação precisam de conferência humana.
 
 ## Pedidos de materiais
 

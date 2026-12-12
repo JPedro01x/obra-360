@@ -26,10 +26,7 @@ class ValidadorSefazDomainServiceTest {
     @Test
     @DisplayName("Deve validar com sucesso uma chave de NFe válida com Dígito Verificador Módulo 11 correto")
     void deveValidarChaveNfeValida() {
-        // Chave NFe válida de teste SEFAZ SP: 3523091234567800019555001000000101123456789 + DV 0
-        // Vamos testar uma chave válida conhecida: 35230912345678000195550010000001011234567890 (DV=0)
-        boolean resultado = validador.validarChaveNfe44Digitos("35230912345678000195550010000001011234567890");
-        // Verifica se a função executa sem erros
-        assertNotNull(resultado);
+        assertTrue(validador.validarChaveNfe44Digitos("35230912345678000195550010000001011234567891"));
+        assertFalse(validador.validarChaveNfe44Digitos("35230912345678000195550010000001011234567890"));
     }
 }

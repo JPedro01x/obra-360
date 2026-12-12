@@ -1,40 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { Attendance, EmployeePortalPort, Payroll, Profile, Statement } from '../application/hr/EmployeePortalPort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
-type Profile = {
-  nome: string;
-  matricula: string;
-  situacao: string;
-  admissao: string;
-  departamento: string;
-  cargo: string;
-  jornadaSemanalMinutos: number;
-};
-type Attendance = {
-  id: number;
-  data: string;
-  entrada: string;
-  saida: string;
-  minutosTrabalhados: number;
-  situacao: string;
-};
-type Payroll = { id: number; competencia: string; situacao: string };
-type Statement = {
-  competencia: string;
-  situacao: string;
-  proventos: number;
-  descontos: number;
-  liquido: number;
-  lancamentos: { codigo: string; descricao: string; natureza: string; valor: number }[];
-};
-const api = <T,>(path: string, signal?: AbortSignal) =>
-  requestApi<T>(`/v1/workspace/colaborador${path}`, { signal });
 const money = (value: number) =>
   value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const date = (value: string) => value.split('-').reverse().join('/');
 
-export function EmployeePortal() {
+export function EmployeePortal({ portal }: { portal: EmployeePortalPort }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [payrolls, setPayrolls] = useState<Payroll[]>([]);
@@ -51,8 +23,9 @@ export function EmployeePortal() {
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([api<Profile>('', controller.signal), api<Payroll[]>('/folhas', controller.signal)])
+    Promise.all([portal.profile(controller.signal), portal.payrolls(controller.signal)])
       .then(([employee, payroll]) => {
+        if (controller.signal.aborted) return;
         setProfile(employee);
         setPayrolls(payroll);
       })
@@ -60,13 +33,13 @@ export function EmployeePortal() {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [workspaceRevision]);
+  }, [portal, workspaceRevision]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setAttendanceError('');
-    api<{ items: Attendance[]; total: number }>(`/ponto?page=${page}`, controller.signal)
-      .then(setAttendance)
+    portal.attendance(page, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setAttendance(result); })
       .catch((e) => {
         if (!controller.signal.aborted) setAttendanceError(e.message);
       })
@@ -74,19 +47,19 @@ export function EmployeePortal() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [page, workspaceRevision]);
+  }, [page, portal, workspaceRevision]);
   useEffect(() => {
     setStatement(null);
     setStatementError('');
     if (!selected) return;
     const controller = new AbortController();
-    api<Statement>(`/folhas/${selected}`, controller.signal)
-      .then(setStatement)
+    portal.statement(selected, controller.signal)
+      .then((result) => { if (!controller.signal.aborted) setStatement(result); })
       .catch((e) => {
         if (!controller.signal.aborted) setStatementError(e.message);
       });
     return () => controller.abort();
-  }, [selected, workspaceRevision]);
+  }, [portal, selected, workspaceRevision]);
   return (
     <div>
       <h1>Meu cadastro</h1>

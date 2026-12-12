@@ -21,9 +21,12 @@ public class NotificacaoService {
     }
 
     public void sendOnce(Long recipient,String eventKey,String message) {
-        var user=activeRecipient(recipient);
-        Long tenant=TenantContext.getCurrentTenant();
-        if(user==null || tenant==null || eventKey==null || eventKey.isBlank() || message==null || message.isBlank()) return;
+        sendOnceForCompany(TenantContext.getCurrentTenant(), recipient, eventKey, message);
+    }
+
+    public void sendOnceForCompany(Long tenant, Long recipient, String eventKey, String message) {
+        var user = activeRecipient(tenant, recipient);
+        if(user==null || eventKey==null || eventKey.isBlank() || message==null || message.isBlank()) return;
         String key=eventKey.substring(0,Math.min(180,eventKey.length()));
         if(!isPostgres()) {
             var existing=em.createQuery("select n from NotificacaoEntity n where n.empresaId=:tenant and n.usuarioId=:user and n.chaveEvento=:eventKey",NotificacaoEntity.class)
@@ -78,7 +81,10 @@ public class NotificacaoService {
     }
 
     private UsuarioEntity activeRecipient(Long recipient) {
-        Long tenant=TenantContext.getCurrentTenant();
+        return activeRecipient(TenantContext.getCurrentTenant(), recipient);
+    }
+
+    private UsuarioEntity activeRecipient(Long tenant, Long recipient) {
         if(recipient==null || tenant==null) return null;
         var user=em.find(UsuarioEntity.class,recipient);
         return user!=null && tenant.equals(user.getEmpresaId()) && Boolean.TRUE.equals(user.getAtivo()) ? user : null;

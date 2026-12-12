@@ -17,6 +17,7 @@ import {
   getDefaultElementsForProject
 } from './data/mockData';
 import { api } from './services/api';
+import { documentManagerApi } from './services/documentManagerApi';
 import { eventBus } from './services/eventBus';
 import { SidebarNav } from './components/SidebarNav';
 import { TopHeaderBar } from './components/TopHeaderBar';
@@ -701,7 +702,7 @@ export function App() {
                     exit={{ opacity: 0.9, y: -4 }}
                     transition={{ duration: 0.1 }}
                   >
-                    <DocumentManagerView currentRole={currentRole} theme={theme} onSendToast={addToast} />
+                    <DocumentManagerView currentRole={currentRole} theme={theme} documentManager={documentManagerApi} onSendToast={addToast} />
                   </motion.div>
                 )}
 

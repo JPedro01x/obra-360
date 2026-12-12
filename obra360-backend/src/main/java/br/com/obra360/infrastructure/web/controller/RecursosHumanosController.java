@@ -1,5 +1,7 @@
 package br.com.obra360.infrastructure.web.controller;
 
+import static br.com.obra360.infrastructure.persistence.adapter.FuncionarioHistoricoMapper.dadosHistorico;
+
 import br.com.obra360.application.service.OperacaoService;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
@@ -64,7 +66,7 @@ public class RecursosHumanosController {
     private void employmentDate(RhFuncionarioEntity e,LocalDate date){if(date.isBefore(e.getAdmissao())||(e.getDesligamento()!=null&&date.isAfter(e.getDesligamento())))throw bad("Data fora do vínculo do funcionário.");}
     private void structure(Long department,Long job){var d=own(RhEstruturaEntity.class,department);var c=own(RhEstruturaEntity.class,job);if(!"DEPARTAMENTO".equals(d.getTipo())||!"CARGO".equals(c.getTipo())||!department.equals(c.getDepartamentoId())||!Boolean.TRUE.equals(d.getAtivo())||!Boolean.TRUE.equals(c.getAtivo()))throw bad("Selecione departamento e cargo ativos compatíveis.");}
     private String masked(String cpf){return "***.***."+cpf.substring(6,9)+"-**";}
-    @SuppressWarnings("unchecked") private Object safe(RhBase e){if(e instanceof RhFuncionarioEntity f){Map<String,Object> value=mapper.convertValue(f,Map.class);value.put("cpf",masked(f.getCpf()));return value;}return e;}
+    @SuppressWarnings("unchecked") private Object safe(RhBase e){if(e instanceof RhFuncionarioEntity f){Map<String,Object> value=mapper.convertValue(f,Map.class);value.put("cpf",masked(f.getCpf()));var department=em.find(RhEstruturaEntity.class,f.getDepartamentoId());var job=em.find(RhEstruturaEntity.class,f.getCargoId());value.put("departamentoNome",department!=null&&f.getEmpresaId().equals(department.getEmpresaId())?department.getNome():null);value.put("cargoNome",job!=null&&f.getEmpresaId().equals(job.getEmpresaId())?job.getNome():null);return value;}return e;}
 
     @GetMapping("/registros/{resource}") @Transactional(readOnly=true)
     public Map<String,Object> list(@PathVariable String resource,@RequestParam(defaultValue="0") @Min(0) int page,
@@ -150,18 +152,18 @@ public class RecursosHumanosController {
         if(r.projetoObraId()!=null)operation.project(r.projetoObraId());
         if(r.equipeId()!=null){var team=operation.team(r.equipeId());if(team==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);operation.project(team.getProjetoObraId());if(!Objects.equals(team.getProjetoObraId(),r.projetoObraId()))throw bad("Equipe não pertence à obra selecionada.");}
         if(id!=null&&(!e.getAdmissao().equals(r.admissao())||!e.getCpf().equals(r.cpf())))conflict("CPF e admissão não podem ser alterados após o cadastro.");
-        Map<String,Object> before=id==null?null:historico.snapshot(e);
+        Map<String,Object> before=id==null?null:historico.snapshot(dadosHistorico(e));
         Long account=r.usuarioId()!=null?r.usuarioId():e.getUsuarioId();
         if(id!=null && !Objects.equals(account,e.getUsuarioId()) && !"SUPER_ADMIN".equals(operation.member(Long.valueOf(a.getName())).getPerfil()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Somente o administrador pode substituir a conta vinculada.");
-        var access=(id==null || account!=null)?acessos.provision(account,id,r.nome(),r.email(),Long.valueOf(a.getName())):null;
-        e.setMatricula(r.matricula().trim());e.setNome(r.nome().trim());e.setCpf(r.cpf());e.setEmail(r.email());e.setTelefone(r.telefone());e.setNascimento(r.nascimento());e.setAdmissao(r.admissao());e.setVinculo(r.vinculo());e.setDepartamentoId(r.departamentoId());e.setCargoId(r.cargoId());e.setProjetoObraId(r.projetoObraId());e.setEquipeId(r.equipeId());if(access!=null)e.setUsuarioId(access.user().getId());e.setSalarioBase(r.salarioBase());e.setJornadaSemanalMinutos(r.jornadaSemanalMinutos());if(id==null)e.setSituacao("ATIVO");save(e,a);historico.record(e,before,Long.valueOf(a.getName()),r.motivoAlteracao());
+        var access=(id==null || account!=null)?acessos.provision(tenant(),account,id,r.nome(),r.email(),Long.valueOf(a.getName())):null;
+        e.setMatricula(r.matricula().trim());e.setNome(r.nome().trim());e.setCpf(r.cpf());e.setEmail(r.email());e.setTelefone(r.telefone());e.setNascimento(r.nascimento());e.setAdmissao(r.admissao());e.setVinculo(r.vinculo());e.setDepartamentoId(r.departamentoId());e.setCargoId(r.cargoId());e.setProjetoObraId(r.projetoObraId());e.setEquipeId(r.equipeId());if(access!=null)e.setUsuarioId(access.usuarioId());e.setSalarioBase(r.salarioBase());e.setJornadaSemanalMinutos(r.jornadaSemanalMinutos());if(id==null)e.setSituacao("ATIVO");save(e,a);historico.record(dadosHistorico(e),before,Long.valueOf(a.getName()),r.motivoAlteracao());
         Map<String,Object> result=mapper.convertValue(e,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
         if(access!=null && access.initial()!=null) result.put("acessoInicial",access.initial());
         return result;
     }
     @PostMapping("/funcionarios/{id}/desligar")
-    public RhFuncionarioEntity terminate(@PathVariable Long id,@Valid @RequestBody TerminationRequest r,Authentication a){var e=activeEmployee(id);if(e.getVersao()!=r.versao())conflict("Atualize o cadastro antes de desligar.");if(r.data().isBefore(e.getAdmissao())||r.data().isAfter(LocalDate.now()))throw bad("Data de desligamento inválida.");var before=historico.snapshot(e);acessos.deactivate(e,Long.valueOf(a.getName()));e.setSituacao("DESLIGADO");e.setDesligamento(r.data());historico.record(e,before,Long.valueOf(a.getName()),"Desligamento registrado com data informada "+r.data());audit("RH_DESLIGAR",e,a);em.flush();return e;}
+    public RhFuncionarioEntity terminate(@PathVariable Long id,@Valid @RequestBody TerminationRequest r,Authentication a){var e=activeEmployee(id);if(e.getVersao()!=r.versao())conflict("Atualize o cadastro antes de desligar.");if(r.data().isBefore(e.getAdmissao())||r.data().isAfter(LocalDate.now()))throw bad("Data de desligamento inválida.");var before=historico.snapshot(dadosHistorico(e));acessos.deactivate(e.getEmpresaId(),e.getUsuarioId(),Long.valueOf(a.getName()));e.setSituacao("DESLIGADO");e.setDesligamento(r.data());historico.record(dadosHistorico(e),before,Long.valueOf(a.getName()),"Desligamento registrado com data informada "+r.data());audit("RH_DESLIGAR",e,a);em.flush();return e;}
     @RequestMapping(value={"/ponto","/ponto/{id}"},method={RequestMethod.POST,RequestMethod.PUT})
     public RhPontoEntity attendance(@PathVariable(required=false) Long id,@RequestParam(defaultValue="-1") long versao,@Valid @RequestBody AttendanceRequest r,Authentication a){
         var f=employee(r.funcionarioId());employmentDate(f,r.data());if(r.data().isAfter(LocalDate.now()))throw bad("Ponto não pode ser futuro.");

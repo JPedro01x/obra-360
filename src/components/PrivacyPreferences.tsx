@@ -1,17 +1,14 @@
 import { useEffect, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { PrivacyPort, PrivacyPreference, PublicPrivacyInfo } from '../application/privacy/PrivacyPort';
 
-type Preference = { versao: string; aceitou: boolean; marketing: boolean };
-const endpoint = '/v1/privacidade/preferencias';
-
-export function LegalLinks() {
-  const [info, setInfo] = useState<{ email: string; empresa: string; cnpj: string; endereco: string }>();
+export function LegalLinks({ privacy }: { privacy: PrivacyPort }) {
+  const [info, setInfo] = useState<PublicPrivacyInfo>();
   useEffect(() => {
     const controller = new AbortController();
-    requestApi<NonNullable<typeof info>>('/v1/privacidade/publico', { signal: controller.signal })
+    privacy.publicInfo(controller.signal)
       .then((value) => { if (!controller.signal.aborted) setInfo(value); }).catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [privacy]);
   return <div>
     <p>
     <a href="/privacidade.html" target="_blank" rel="noreferrer">Política de Privacidade</a>
@@ -25,8 +22,9 @@ export function LegalLinks() {
   </div>;
 }
 
-export function CookiePreferences({ onChange }: {
+export function CookiePreferences({ onChange, privacy }: {
   onChange: (choice: string) => void;
+  privacy: PrivacyPort;
 }) {
   const [expanded, setExpanded] = useState(false);
   return <div className="legal-cookies">
@@ -35,17 +33,18 @@ export function CookiePreferences({ onChange }: {
         <p>Usamos armazenamento necessário para sessão e preferências. Você pode permitir ou recusar o login opcional com Google, que carrega recursos de terceiros.</p>
         <button type="button" onClick={() => { onChange('refused'); setExpanded(false); }}>Recusar opcionais</button>
         <button type="button" onClick={() => { onChange('google'); setExpanded(false); }}>Permitir login com Google</button>
-        <LegalLinks />
+        <LegalLinks privacy={privacy} />
       </section>
     ) : <button type="button" onClick={() => setExpanded(true)}>Preferências de cookies</button>}
   </div>;
 }
 
-export function PrivacyPreferences({ onAccepted, onExit }: {
+export function PrivacyPreferences({ onAccepted, onExit, privacy }: {
   onAccepted?: () => void;
   onExit?: () => void;
+  privacy: PrivacyPort;
 }) {
-  const [saved, setSaved] = useState<Preference>();
+  const [saved, setSaved] = useState<PrivacyPreference>();
   const [agree, setAgree] = useState(false);
   const [marketing, setMarketing] = useState(false);
   const [message, setMessage] = useState('');
@@ -54,7 +53,7 @@ export function PrivacyPreferences({ onAccepted, onExit }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    requestApi<Preference>(endpoint, { signal: controller.signal }).then((value) => {
+    privacy.read(controller.signal).then((value) => {
       if (controller.signal.aborted) return;
       setSaved(value);
       setMarketing(value.marketing);
@@ -63,11 +62,11 @@ export function PrivacyPreferences({ onAccepted, onExit }: {
       if (!controller.signal.aborted) setMessage('Não foi possível carregar as preferências.');
     });
     return () => controller.abort();
-  }, [onAccepted, retry]);
+  }, [onAccepted, privacy, retry]);
 
   return <section className="ws-service-panel legal-preferences">
     <h1>{onAccepted ? 'Termos de Uso e Privacidade' : 'Preferências de privacidade'}</h1>
-    <LegalLinks />
+    <LegalLinks privacy={privacy} />
     <p>Em Conta e atendimento, solicite acesso, correção, exportação ou exclusão de dados.</p>
     {saved ? <form onSubmit={async (event) => {
       event.preventDefault();
@@ -75,10 +74,7 @@ export function PrivacyPreferences({ onAccepted, onExit }: {
       setBusy(true);
       setMessage('');
       try {
-        const value = await requestApi<Preference>(endpoint, {
-          method: 'POST',
-          body: JSON.stringify({ versao: saved.versao, aceitou: agree, marketing }),
-        });
+        const value = await privacy.save({ versao: saved.versao, aceitou: agree, marketing });
         setSaved(value);
         setMessage('Preferências salvas.');
         if (value.aceitou) onAccepted?.();

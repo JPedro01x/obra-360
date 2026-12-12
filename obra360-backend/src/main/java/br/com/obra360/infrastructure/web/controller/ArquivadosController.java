@@ -3,7 +3,7 @@ package br.com.obra360.infrastructure.web.controller;
 import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
-import br.com.obra360.application.service.DocumentStorage;
+import br.com.obra360.application.port.out.DocumentStoragePort;
 import br.com.obra360.application.service.OperacaoService;
 import br.com.obra360.domain.entity.*;
 import java.io.IOException;
@@ -39,9 +39,9 @@ public class ArquivadosController {
     private final EntityManager em;
 
     private final OperacaoService operations;
-    private final DocumentStorage storage;
+    private final DocumentStoragePort storage;
 
-    public ArquivadosController(EntityManager em, OperacaoService operations, DocumentStorage storage) {
+    public ArquivadosController(EntityManager em, OperacaoService operations, DocumentStoragePort storage) {
         this.em = em;
         this.operations = operations;
         this.storage = storage;

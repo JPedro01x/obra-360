@@ -1,5 +1,7 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.application.port.out.DocumentStoragePort;
+
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.annotation.PreDestroy;
@@ -23,12 +25,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication(type=org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication.Type.SERVLET)
 public class ExportacaoAsyncService {
  private static final int MAX_ATTEMPTS=3;
- private final EntityManager em;private final TransactionTemplate tx;private final DocumentStorage storage;private final ExportacaoEmpresaService exporter;
+ private final EntityManager em;private final TransactionTemplate tx;private final DocumentStoragePort storage;private final ExportacaoEmpresaService exporter;
  private final ExecutorService executor=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"obra360-exportacao");t.setDaemon(true);return t;});
  private final AtomicBoolean running=new AtomicBoolean();
  private volatile boolean ready,stopping;
  private FileChannel lockChannel;private FileLock writerLock;
- public ExportacaoAsyncService(EntityManager em,PlatformTransactionManager manager,DocumentStorage storage,ExportacaoEmpresaService exporter){this.em=em;this.tx=new TransactionTemplate(manager);this.storage=storage;this.exporter=exporter;}
+ public ExportacaoAsyncService(EntityManager em,PlatformTransactionManager manager,DocumentStoragePort storage,ExportacaoEmpresaService exporter){this.em=em;this.tx=new TransactionTemplate(manager);this.storage=storage;this.exporter=exporter;}
 
  /** Local installation contract: one writer for this directory, including restart recovery. */
  @EventListener(ApplicationReadyEvent.class) public synchronized void recover(){

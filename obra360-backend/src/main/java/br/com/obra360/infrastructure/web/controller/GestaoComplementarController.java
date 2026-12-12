@@ -1,5 +1,9 @@
 package br.com.obra360.infrastructure.web.controller;
 
+import br.com.obra360.application.port.out.CronogramaPort.Dados;
+import br.com.obra360.application.port.out.CronogramaPort.Etapa;
+import br.com.obra360.application.usecase.GerenciarCronograma;
+
 import br.com.obra360.application.service.OperacaoService;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
@@ -21,52 +25,29 @@ import java.time.LocalDate;
 public class GestaoComplementarController {
     private final EntityManager em;
     private final OperacaoService operation;
-    private final br.com.obra360.application.service.PlanningDates dates;
     private final br.com.obra360.application.service.QualidadeService qualityService;
     private final br.com.obra360.application.service.GarantiaWorkflowService warrantyService;
-    private final br.com.obra360.application.service.NotificacaoService notifications;
     private void audit(String action,String entity,Long id,Authentication a) { operation.audit(action,entity,id,Long.valueOf(a.getName())); }
-    @PostMapping("/cronograma") @ResponseStatus(HttpStatus.CREATED)
-    public EtapaCronogramaEntity stage(@Valid @RequestBody StageRequest r,Authentication a) {
-        operation.project(r.projetoObraId());
-        Long duplicate=em.createQuery("select count(e) from EtapaCronogramaEntity e where e.projetoObraId=:project and e.ordemExecucao=:order",Long.class)
-            .setParameter("project",r.projetoObraId()).setParameter("order",r.ordemExecucao()).getSingleResult();
-        if(duplicate>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Já existe uma etapa com esta ordem neste empreendimento.");
-        dates.newPeriod(r.dataInicioPrevista(),r.dataFimPrevista());
-        var e=EtapaCronogramaEntity.builder().projetoObraId(r.projetoObraId()).nomeEtapa(r.nomeEtapa().trim()).ordemExecucao(r.ordemExecucao())
-            .dataInicioPrevista(r.dataInicioPrevista()).dataFimPrevista(r.dataFimPrevista()).percentualExecutado(BigDecimal.ZERO).build();
-        em.persist(e);audit("CRIAR_ETAPA","etapa_cronograma",e.getId(),a);
-        var project=operation.project(e.getProjetoObraId());notifications.notifyProject(project.getId(),Long.valueOf(a.getName()),"cronograma:"+e.getId()+":criada","Nova etapa no cronograma de "+project.getNome()+": "+e.getNomeEtapa()+".",java.util.Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));return e;
+    private final GerenciarCronograma cronograma;
+
+    @PostMapping("/cronograma")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Etapa stage(@Valid @RequestBody StageRequest r, Authentication a) {
+        var dados = new Dados(r.nomeEtapa(), r.ordemExecucao(), r.dataInicioPrevista(), r.dataFimPrevista());
+        return cronograma.criar(r.projetoObraId(), dados, Long.valueOf(a.getName()));
     }
+
     @PatchMapping("/cronograma/{id}")
-    public EtapaCronogramaEntity updateStage(@PathVariable Long id,@Valid @RequestBody StageUpdate r,Authentication a) {
-        var e=em.find(EtapaCronogramaEntity.class,id,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if(e==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        operation.project(e.getProjetoObraId());
-        Long measurements=em.createQuery("select count(m) from MedicaoFisicaEntity m where m.etapaCronogramaId=:stage",Long.class)
-            .setParameter("stage",id).getSingleResult();
-        if(e.getPercentualExecutado().compareTo(BigDecimal.ZERO)>0||measurements>0)
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"Etapas com avanço ou medições vinculadas não podem ser editadas; preserve o histórico e cadastre uma nova etapa.");
-        dates.changedPeriod(r.dataInicioPrevista(),r.dataFimPrevista(),e.getDataInicioPrevista(),e.getDataFimPrevista());
-        Long duplicate=em.createQuery("select count(other) from EtapaCronogramaEntity other where other.projetoObraId=:project and other.ordemExecucao=:order and other.id<>:id",Long.class)
-            .setParameter("project",e.getProjetoObraId()).setParameter("order",r.ordemExecucao()).setParameter("id",id).getSingleResult();
-        if(duplicate>0)throw new ResponseStatusException(HttpStatus.CONFLICT,"Já existe uma etapa com esta ordem neste empreendimento.");
-        e.setNomeEtapa(r.nomeEtapa().trim());e.setOrdemExecucao(r.ordemExecucao());
-        e.setDataInicioPrevista(r.dataInicioPrevista());e.setDataFimPrevista(r.dataFimPrevista());
-        audit("ATUALIZAR_ETAPA","etapa_cronograma",id,a);return e;
+    public Etapa updateStage(@PathVariable Long id, @Valid @RequestBody StageUpdate r, Authentication a) {
+        var dados = new Dados(r.nomeEtapa(), r.ordemExecucao(), r.dataInicioPrevista(), r.dataFimPrevista());
+        return cronograma.editar(id, dados, Long.valueOf(a.getName()));
     }
+
     @PatchMapping("/cronograma/{id}/progresso")
-    public EtapaCronogramaEntity progress(@PathVariable Long id,@Valid @RequestBody ProgressRequest r,Authentication a) {
-        var e=em.find(EtapaCronogramaEntity.class,id,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if(e==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        operation.project(e.getProjetoObraId());
-        if(r.percentualExecutado().compareTo(e.getPercentualExecutado())<0)
-            throw new ResponseStatusException(HttpStatus.CONFLICT,"O avanço da etapa não pode regredir. Registre uma revisão antes de corrigir um percentual aprovado.");
-        BigDecimal previous=e.getPercentualExecutado();e.setPercentualExecutado(r.percentualExecutado());audit("ATUALIZAR_PROGRESSO","etapa_cronograma",id,a);
-        for(int milestone:new int[]{25,50,75,100})if(previous.compareTo(BigDecimal.valueOf(milestone))<0&&r.percentualExecutado().compareTo(BigDecimal.valueOf(milestone))>=0){
-            var project=operation.project(e.getProjetoObraId());notifications.notifyProject(project.getId(),Long.valueOf(a.getName()),"cronograma:"+id+":marco:"+milestone,"Etapa "+e.getNomeEtapa()+" do projeto "+project.getNome()+" atingiu "+milestone+"%.",java.util.Set.of("SUPER_ADMIN","GERENTE_OBRA","ENGENHEIRO","MESTRE_OBRA"));
-        }return e;
+    public Etapa progress(@PathVariable Long id, @Valid @RequestBody ProgressRequest r, Authentication a) {
+        return cronograma.atualizarProgresso(id, r.percentualExecutado(), Long.valueOf(a.getName()));
     }
+
     @PostMapping(value="/qualidade",consumes="application/json") @ResponseStatus(HttpStatus.CREATED)
     public OcorrenciaQualidadeEntity quality(@Valid @RequestBody QualityRequest r,Authentication a) {
         return qualityService.create(r.projetoObraId(),r.responsavelId(),r.titulo(),r.normaRegulamentadora(),r.grauSeveridade(),null,Long.valueOf(a.getName()));

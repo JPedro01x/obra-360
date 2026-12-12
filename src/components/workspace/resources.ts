@@ -20,11 +20,11 @@ export const resources: Resource[] = [
     description: 'Vínculos de clientes e parceiros com obras, unidades e fornecedores.',
     adminOnly: true,
     columns: [
-      ['usuarioId', 'Usuário (ID)'],
+      ['usuarioNome', 'Cliente / usuário'],
       ['perfil', 'Perfil'],
-      ['projetoObraId', 'Obra (ID)'],
-      ['unidadeImobiliariaId', 'Unidade (ID)'],
-      ['fornecedorB2bId', 'Fornecedor (ID)'],
+      ['projetoNome', 'Obra'],
+      ['unidadeCodigo', 'Unidade'],
+      ['fornecedorNome', 'Fornecedor'],
     ],
   },
   {

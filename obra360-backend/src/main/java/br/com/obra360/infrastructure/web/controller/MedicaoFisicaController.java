@@ -38,7 +38,7 @@ import java.nio.charset.StandardCharsets;
 public class MedicaoFisicaController {
     private final EntityManager em;
     private final OperacaoService operation;
-    private final br.com.obra360.application.service.DocumentStorage storage;
+    private final br.com.obra360.application.port.out.DocumentStoragePort storage;
     private final ListMedicoesFisicas listMedicoes;
 
     @GetMapping

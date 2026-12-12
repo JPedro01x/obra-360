@@ -1,21 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Circle, ExternalLink, RefreshCw, X } from 'lucide-react';
-import { requestApi } from '../services/http';
+import type { ExistingTeam, ProjectSetupPort, SetupOptions, Step, StepKey, Summary } from '../application/projects/ProjectSetupPort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-import { PlannedMaterials, type PlannedMaterial } from './PlannedMaterials';
+import { PlannedMaterials } from './PlannedMaterials';
+import type { PlannedMaterialsPort } from '../application/materials/PlannedMaterialsPort';
+
 import { createOperations, rowOperations, type OperationDefinition } from './OperationForms';
 
-type StepKey = 'responsaveis' | 'equipe' | 'materiais' | 'cronograma' | 'planta2d' | 'cliente';
-type Step = { etapa: StepKey; status: 'PENDENTE' | 'CONCLUIDA' | 'NAO_SE_APLICA'; quantidade: number; motivoDispensa?: string };
-type Summary = { etapas: Step[]; inicio?: string; entrega?: string;
-  cronograma: (Record<string, unknown> & { id: number; nomeEtapa: string; dataInicioPrevista: string; dataFimPrevista: string })[];
-  equipes: (Record<string, unknown> & { id: number; nomeEquipe: string })[];
-  modelos: { id: number; nome: string }[];
-  clientes?: { id: number; nome: string; unidade: string; unidadeId: number }[];
-  materiais: PlannedMaterial[] };
-type ExistingTeam = { id: number; nome: string; obra: string };
 const dateLabel = (value?: string) => value ? value.split('-').reverse().join('/') : 'Não informada';
-type SetupOptions = { funcionarios: { id: number; nome: string; equipeId: number; vinculado: boolean }[]; equipes: { id: number; nome: string }[] };
 const labels: Record<StepKey, string> = {
   responsaveis: 'Responsáveis e funcionários', equipe: 'Equipe da obra', materiais: 'Materiais',
   cronograma: 'Prazo e cronograma', planta2d: 'Planta 2D', cliente: 'Cliente e acesso à unidade',
@@ -25,9 +17,11 @@ const destinations: Partial<Record<StepKey, string>> = {
 };
 const waivableSteps: StepKey[] = ['materiais', 'planta2d', 'cliente'];
 
-export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpenModeler, plan, onPlanChange, onClientAccess, onOperation, onChanged }: {
+export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpenModeler, plan, onPlanChange, onClientAccess, onOperation, onChanged, setup, materials }: {
   projectId: number; role: string; onClose: () => void; onNavigate: (page: string) => void;
   onOpenModeler: (projectId: number, modelId: number, file?: File) => void; onChanged: () => void;
+  setup: ProjectSetupPort;
+  materials: PlannedMaterialsPort;
   plan?: File;
   onPlanChange: (file?: File) => Promise<void>;
   onClientAccess: (entry?: { id: number; unidade: string }) => void;
@@ -56,40 +50,40 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
   const [copyingTeam, setCopyingTeam] = useState(false);
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    try { setSummary(await requestApi<Summary>(`/v1/workspace/projetos/${projectId}/configuracao`)); }
+    try { setSummary(await setup.summary(projectId)); }
     catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
-  }, [projectId, workspaceRevision]);
+  }, [projectId, setup, workspaceRevision]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!canManageTeam) return;
     const controller = new AbortController();
-    requestApi<ExistingTeam[]>(`/v1/workspace/projetos/${projectId}/configuracao/equipes-disponiveis`, { signal: controller.signal })
+    setup.existingTeams(projectId, controller.signal)
       .then(setExistingTeams).catch((e) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [canManageTeam, projectId, workspaceRevision]);
+  }, [canManageTeam, projectId, setup, workspaceRevision]);
   async function copyTeam() {
     if (!sourceTeam || copyingTeam) return;
     setCopyingTeam(true); setError('');
     try {
-      await requestApi(`/v1/workspace/projetos/${projectId}/configuracao/equipes/${sourceTeam}`, { method: 'POST' });
+      await setup.copyTeam(projectId, sourceTeam);
       setSourceTeam('');
-      if (canManage) setOptions(await requestApi<SetupOptions>(`/v1/workspace/projetos/${projectId}/configuracao/opcoes`));
+      if (canManage) setOptions(await setup.options(projectId));
       await load(); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setCopyingTeam(false); }
   }
   useEffect(() => {
     if (!canManage) return;
-    requestApi<SetupOptions>(`/v1/workspace/projetos/${projectId}/configuracao/opcoes`).then(setOptions).catch((e) => setError((e as Error).message));
-  }, [canManage, projectId, workspaceRevision]);
+    setup.options(projectId).then(setOptions).catch((e) => setError((e as Error).message));
+  }, [canManage, projectId, setup, workspaceRevision]);
   const saveAssignments = async () => {
     if (!selectedEmployees.length || reason.trim().length < 5) return;
     setSavingAssignment(true); setError('');
     try {
-      await requestApi(`/v1/workspace/projetos/${projectId}/responsaveis`, { method: 'PUT', body: JSON.stringify({ equipeId: selectedTeam ? Number(selectedTeam) : null, funcionarios: selectedEmployees.map((funcionarioId) => ({ funcionarioId })), motivo: reason.trim() }) });
+      await setup.assignEmployees(projectId, selectedTeam ? Number(selectedTeam) : null, selectedEmployees.map((funcionarioId) => ({ funcionarioId })), reason.trim());
       setSelectedEmployees([]); setReason(''); await load();
-      const updated = await requestApi<SetupOptions>(`/v1/workspace/projetos/${projectId}/configuracao/opcoes`); setOptions(updated); onChanged();
+      const updated = await setup.options(projectId); setOptions(updated); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setSavingAssignment(false); }
   };
@@ -97,7 +91,7 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
     if (waiverReason.trim().length < 5) return;
     setSavingWaiver(true); setError('');
     try {
-      await requestApi(`/v1/workspace/projetos/${projectId}/configuracao/${step}/dispensa`, { method: 'PUT', body: JSON.stringify({ justificativa: waiverReason.trim() }) });
+      await setup.waive(projectId, step, waiverReason.trim());
       setWaiverStep(null); setWaiverReason(''); await load(); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setSavingWaiver(false); }
@@ -111,7 +105,7 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
     try {
       const name = window.prompt('Nome do novo modelo', plan.name.replace(/\.[^.]+$/, '').slice(0, 100))?.trim();
       if (!name) return;
-      const model = await requestApi<{ id: number }>('/v1/workspace/modelador/modelos', { method: 'POST', body: JSON.stringify({ projetoObraId: projectId, nome: name }) });
+      const model = await setup.createModel(projectId, name);
       onOpenModeler(projectId, model.id, plan);
     } catch (e) { setError((e as Error).message); }
     finally { setOpeningModel(false); }
@@ -150,7 +144,7 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
             <p>Início: {dateLabel(summary?.inicio)} · Entrega prevista: {dateLabel(summary?.entrega)}</p>
             {!!summary?.cronograma?.length && <ul className="ws-setup-saved">{summary.cronograma.map((entry) => <li key={entry.id}><span>{entry.nomeEtapa}: {dateLabel(entry.dataInicioPrevista)} a {dateLabel(entry.dataFimPrevista)}</span><div>{editSaved('cronograma', entry)}</div></li>)}</ul>}
           </div>}
-          {step.etapa === 'materiais' && <div className="ws-setup-assignment"><PlannedMaterials projectId={projectId} items={summary?.materiais ?? []} canManage={canManageMaterials} onSaved={() => { void load(); onChanged(); }} /></div>}
+          {step.etapa === 'materiais' && <div className="ws-setup-assignment"><PlannedMaterials materials={materials} projectId={projectId} items={summary?.materiais ?? []} canManage={canManageMaterials} onSaved={() => { void load(); onChanged(); }} /></div>}
           {step.etapa === 'planta2d' && canEditModel && <div className="ws-setup-assignment">
             <label>Adicionar planta PDF ou imagem<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(event) => {
               const file = event.currentTarget.files?.[0];

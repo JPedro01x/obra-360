@@ -43,6 +43,7 @@ class WorkspaceSecurityIntegrationTest {
     @Autowired WorkspaceChangeStream workspaceChanges;
     @Autowired BruteForceProtectionService bruteForce;
     @Autowired br.com.obra360.application.service.RetencaoOperacionalService retention;
+    @Autowired br.com.obra360.application.service.ProvisionamentoService provisionamento;
     private UsuarioEntity admin;
     private UsuarioEntity engineer;
     private UsuarioEntity outsider;
@@ -480,8 +481,16 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(post("/api/v1/workspace/garantias").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(Map.of("unidadeImobiliariaId",fixture.get("unit"),"usuarioClienteId",engineer.getId(),"descricaoDefeito","Descrição de teste","categoriaDefeito","Teste")))).andExpect(status().isBadRequest());
         Long id=create("/garantias",Map.of("unidadeImobiliariaId",fixture.get("unit"),"usuarioClienteId",client.getId(),"descricaoDefeito","Descrição de teste","categoriaDefeito","Teste")).get("id").asLong();
         mvc.perform(post("/api/v1/workspace/garantias/"+id+"/avaliacao").header("Authorization",token(engineer)).contentType("application/json").content("{\"decisao\":\"NAO_COBERTA\",\"motivo\":\"Avaliação negativa com justificativa registrada\"}")).andExpect(status().isOk());
-        var notes=mvc.perform(get("/api/v1/workspace/notificacoes").header("Authorization",token(client))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andReturn();
-        Long notification=json.readTree(notes.getResponse().getContentAsString()).get("items").get(0).get("id").asLong();
+        var notes=mvc.perform(get("/api/v1/workspace/notificacoes").header("Authorization",token(client)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+            .andReturn();
+        Long notification = null;
+        for (var item : json.readTree(notes.getResponse().getContentAsString()).get("items")) {
+            if (item.get("chaveEvento").asText().equals("garantia:"+id+":avaliacao:NAO_COBERTA")) {
+                notification = item.get("id").asLong();
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(notification);
         mvc.perform(post("/api/v1/workspace/notificacoes/"+notification+"/ler").header("Authorization",token(engineer))).andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/workspace/notificacoes/"+notification+"/ler").header("Authorization",token(client))).andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/workspace/notificacoes").header("Authorization",token(outsider))).andExpect(jsonPath("$.total").value(0));
@@ -909,6 +918,35 @@ class WorkspaceSecurityIntegrationTest {
         return Map.of("project",projectId,"contract",contract,"team",team,"item",item,"order",order);
     }
 
+    @Test void localInvoiceEntryKeepsTenantScopeAndUpdatesStockExactlyOnce() throws Exception {
+        Long project = ownProject();
+        Long supplier = create("/fornecedores", Map.of("cnpj", "12345678000190",
+            "razaoSocial", "Fornecedor da nota", "categoriaFornecimento", "INSUMOS")).get("id").asLong();
+        Long stock = create("/estoque", Map.of("projetoObraId", project, "sku", "NFE-TESTE", "nome", "Cimento",
+            "categoria", "Insumos", "unidadeMedida", "saco", "estoqueMinimo", 1, "custoUnitarioMedio", 0)).get("id").asLong();
+        var invoice = new java.util.HashMap<String, Object>(Map.of(
+            "chaveNfe", "35230912345678000195550010000001011234567891", "fornecedorId", supplier,
+            "numero", "NF-100", "dataEmissao", LocalDate.now(), "valorTotal", 15,
+            "itens", List.of(Map.of("itemEstoqueId", stock, "quantidade", 2, "valorUnitario", 8))));
+        String base = "/api/v1/workspace/notas-fiscais";
+        mvc.perform(post(base).header("Authorization", token(admin)).contentType("application/json")
+            .content(json.writeValueAsString(invoice))).andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.detail").value("A soma dos itens não confere com o valor total da nota."));
+        invoice.put("valorTotal", 16);
+        Long id = create("/notas-fiscais", invoice).get("id").asLong();
+        String path = base + "/" + id;
+        var other = user(outsider.getEmpresaId(), "fiscal-outra@test.invalid", "FINANCEIRO");
+        mvc.perform(get(path).header("Authorization", token(other))).andExpect(status().isNotFound());
+        mvc.perform(get(path).header("Authorization", token(admin))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.itens[0].quantidade").value(2));
+        mvc.perform(post(path + "/registrar-entrada").header("Authorization", token(admin))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ENTRADA_REGISTRADA"));
+        mvc.perform(post(path + "/registrar-entrada").header("Authorization", token(admin))).andExpect(status().isConflict());
+        mvc.perform(get("/api/v1/workspace/registros/estoque").header("Authorization", token(admin)))
+            .andExpect(jsonPath("$.items[0].quantidadeAtual").value(2))
+            .andExpect(jsonPath("$.items[0].custoUnitarioMedio").value(8));
+    }
+
     @Test void completeWorkOrderConsumptionFlowIsAtomicAuditedAndIdempotent() throws Exception {
         var ids=workflow();String key=java.util.UUID.randomUUID().toString();
         var consumption=Map.of("itemEstoqueId",ids.get("item"),"tipoMovimentacao","CONSUMO_OS","quantidade",4,"ordemServicoId",ids.get("order"),"chaveOperacao",key);
@@ -954,12 +992,35 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(get("/api/v1/workspace/documentos/"+id+"/arquivo").header("Authorization",token(admin))).andExpect(status().isOk()).andExpect(content().bytes("%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         mvc.perform(get("/api/v1/workspace/documentos/"+id+"/arquivo").header("Authorization",token(outsider))).andExpect(status().isNotFound());
         mvc.perform(multipart("/api/v1/workspace/documentos").file(file).param("projetoObraId",projectId.toString()).param("titulo","Documento teste").param("tipoDocumento","PDF").param("documentoAnteriorId",id.toString()).header("Authorization",token(admin))).andExpect(status().isCreated()).andExpect(jsonPath("$.versao").value(2));
+        String archivePath = "/api/v1/workspace/documentos/" + id + "/arquivar";
+        String confirmation = json.writeValueAsString(Map.of("confirmacao", "Documento teste"));
+        mvc.perform(post(archivePath).header("Authorization",token(outsider))
+            .contentType("application/json").content(confirmation)).andExpect(status().isNotFound());
+        mvc.perform(post(archivePath).header("Authorization",token(admin))
+            .contentType("application/json").content("{\"confirmacao\":\"Outro título\"}")).andExpect(status().isConflict());
+        mvc.perform(post(archivePath).header("Authorization",token(admin))
+            .contentType("application/json").content(confirmation)).andExpect(status().isNoContent());
+        em.flush();
+        em.clear();
+        Assertions.assertTrue(em.find(DocumentoProjetoEntity.class, id).isArquivado());
     }
     @Test void additionalModulesPersistAndValidateUpdates() throws Exception {
         Long projectId=em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant",Long.class).setParameter("tenant",admin.getEmpresaId()).getSingleResult();
         Long stage=create("/cronograma",Map.of("projetoObraId",projectId,"nomeEtapa","Etapa teste","ordemExecucao",1,"dataInicioPrevista",LocalDate.now().toString(),"dataFimPrevista",LocalDate.now().plusDays(1).toString())).get("id").asLong();
+        String stagePath = "/api/v1/workspace/cronograma/" + stage;
+        String edit = json.writeValueAsString(Map.of("nomeEtapa", "Etapa revisada", "ordemExecucao", 1,
+            "dataInicioPrevista", LocalDate.now(), "dataFimPrevista", LocalDate.now().plusDays(2)));
+        mvc.perform(patch(stagePath).header("Authorization", token(outsider)).contentType("application/json").content(edit))
+            .andExpect(status().isNotFound());
+        mvc.perform(patch(stagePath).header("Authorization", token(admin)).contentType("application/json").content(edit))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.nomeEtapa").value("Etapa revisada"));
         mvc.perform(patch("/api/v1/workspace/cronograma/"+stage+"/progresso").header("Authorization",token(admin)).contentType("application/json").content("{\"percentualExecutado\":50}")).andExpect(status().isOk()).andExpect(jsonPath("$.percentualExecutado").value(50));
         mvc.perform(patch("/api/v1/workspace/cronograma/"+stage+"/progresso").header("Authorization",token(admin)).contentType("application/json").content("{\"percentualExecutado\":101}")).andExpect(status().isBadRequest());
+        mvc.perform(patch(stagePath).header("Authorization", token(admin)).contentType("application/json").content(edit))
+            .andExpect(status().isConflict());
+        mvc.perform(patch(stagePath + "/progresso").header("Authorization", token(admin))
+            .contentType("application/json").content("{\"percentualExecutado\":25}"))
+            .andExpect(status().isConflict());
         Long quality=create("/qualidade",Map.of("projetoObraId",projectId,"responsavelId",engineer.getId(),"titulo","Ocorrência teste","normaRegulamentadora","Referência teste","grauSeveridade","BAIXA")).get("id").asLong();
         mvc.perform(patch("/api/v1/workspace/qualidade/"+quality+"/status").header("Authorization",token(admin)).contentType("application/json").content("{\"status\":\"RESOLVIDO\"}")).andExpect(status().isOk());
         Long unit=create("/unidades",Map.of("projetoObraId",projectId,"codigoUnidade","UN-TEST","areaPrivativaM2",50,"valorTabela",1000)).get("id").asLong();
@@ -1004,6 +1065,31 @@ class WorkspaceSecurityIntegrationTest {
             mvc.perform(get("/api/v1/workspace/registros/" + resource).header("Authorization",token(admin)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         }
+    }
+    @Test void operatorProvisioningPersistsCompanyAdminAndLicense() {
+        Long id = provisionamento.create("Empresa isolada", "Empresa Isolada Ltda", "77777777000177",
+            "Administrador", "OWNER@fixture.invalid", "Provisionamento-123", "HOMOLOGACAO", 3, 4, 5);
+        var empresa = em.find(EmpresaEntity.class, id);
+        var conta = em.createQuery("from UsuarioEntity u where u.email = :email", UsuarioEntity.class)
+            .setParameter("email", "owner@fixture.invalid").getSingleResult();
+        var licenca = em.find(LicencaEmpresaEntity.class, id);
+        Assertions.assertEquals("HOMOLOGACAO", empresa.getAmbienteDados());
+        Assertions.assertEquals(id, conta.getEmpresaId());
+        Assertions.assertEquals("SUPER_ADMIN", conta.getPerfil());
+        Assertions.assertNotEquals("Provisionamento-123", conta.getSenhaHash());
+        Assertions.assertEquals(3, licenca.getLimiteUsuarios());
+        provisionamento.license(id, 6, 7, 8, "Operador");
+        Assertions.assertEquals(6, licenca.getLimiteUsuarios());
+    }
+
+    @Test void legacyCompanyCatalogRemainsClosedToCompanyAdministrators() throws Exception {
+        mvc.perform(get("/api/v1/empresas").header("Authorization", token(admin)))
+            .andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/empresas/" + outsider.getEmpresaId()).header("Authorization", token(admin)))
+            .andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1/empresas").header("Authorization", token(admin))
+            .contentType("application/json").content("{}"))
+            .andExpect(status().isForbidden());
     }
     @Test void roleChecksAndPaginationAreEnforced() throws Exception {
         mvc.perform(get("/api/v1/workspace/registros/auditoria").header("Authorization",token(engineer))).andExpect(status().isForbidden());
@@ -1213,7 +1299,7 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(get("/api/v1/workspace/rh/registros/candidatos").header("Authorization",token(admin))).andExpect(jsonPath("$.total").value(0));
     }
 
-    @Autowired br.com.obra360.application.service.DocumentStorage documentStorage;
+    @Autowired br.com.obra360.application.port.out.DocumentStoragePort documentStorage;
     @Test void hrHistoryPreservesSalaryValuesReasonAndActorWithoutPersonalIdentifiers() throws Exception {
         Long id=hrEmployee();var employee=em.find(RhFuncionarioEntity.class,id);var body=hrEmployeeBody(employee.getDepartamentoId(),employee.getCargoId());body.put("salarioBase",3500);body.put("motivoAlteracao","Revisão contratual aprovada");
         mvc.perform(put("/api/v1/workspace/rh/funcionarios/"+id+"?versao=0").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk());em.flush();

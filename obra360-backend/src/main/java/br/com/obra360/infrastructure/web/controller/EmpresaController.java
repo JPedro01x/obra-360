@@ -1,7 +1,7 @@
 package br.com.obra360.infrastructure.web.controller;
 
-import br.com.obra360.domain.entity.EmpresaEntity;
-import br.com.obra360.domain.repository.EmpresaRepository;
+import br.com.obra360.application.model.EmpresaCadastro;
+import br.com.obra360.application.usecase.ConsultarECadastrarEmpresas;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -17,23 +17,23 @@ import java.util.List;
 @PreAuthorize("denyAll()")
 public class EmpresaController {
 
-    private final EmpresaRepository empresaRepository;
+    private final ConsultarECadastrarEmpresas empresas;
 
     @GetMapping
-    public ResponseEntity<List<EmpresaEntity>> listarTodas() {
-        return ResponseEntity.ok(empresaRepository.findAll());
+    public ResponseEntity<List<EmpresaCadastro>> listarTodas() {
+        return ResponseEntity.ok(empresas.listar());
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<EmpresaEntity> buscarPorId(@PathVariable Long id) {
-        return empresaRepository.findById(id)
+    public ResponseEntity<EmpresaCadastro> buscarPorId(@PathVariable Long id) {
+        return empresas.buscar(id)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
 
     @PostMapping
-    public ResponseEntity<EmpresaEntity> cadastrar(@Valid @RequestBody EmpresaEntity empresa) {
-        EmpresaEntity salva = empresaRepository.save(empresa);
+    public ResponseEntity<EmpresaCadastro> cadastrar(@Valid @RequestBody EmpresaCadastro empresa) {
+        EmpresaCadastro salva = empresas.cadastrar(empresa);
         return ResponseEntity.status(HttpStatus.CREATED).body(salva);
     }
 }

@@ -1,19 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { IntegrationsPort, MessagingFailure, MessagingFailurePage, MessagingSummary } from '../application/integrations/IntegrationsPort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
-type Summary = { habilitada: boolean; pendentesPublicacao: number; aguardandoProcessamento: number; processados: number; falhasConsumo: number; atrasados: number; requerAtencao: boolean };
-type Failure = { id: number; eventoId: string | null; criadoEm: string; tipoErro: string; resolvidoEm: string | null };
-type FailurePage = { items: Failure[]; total: number; page: number; size: number };
 const readers = ['SUPER_ADMIN', 'GERENTE_OBRA', 'AUDITOR'];
 
-export function MensageriaPanel({ role }: { role: string }) {
-  return readers.includes(role) ? <MessagingStatus role={role} /> : null;
+export function MensageriaPanel({ role, integrations }: { role: string; integrations: IntegrationsPort }) {
+  return readers.includes(role) ? <MessagingStatus role={role} integrations={integrations} /> : null;
 }
-function MessagingStatus({ role }: { role: string }) {
+function MessagingStatus({ role, integrations }: { role: string; integrations: IntegrationsPort }) {
   const workspaceRevision = useWorkspaceRefresh();
-  const [summary, setSummary] = useState<Summary>();
-  const [data, setData] = useState<FailurePage>();
+  const [summary, setSummary] = useState<MessagingSummary>();
+  const [data, setData] = useState<MessagingFailurePage>();
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -30,8 +27,8 @@ function MessagingStatus({ role }: { role: string }) {
     setLoading(true);
     setData(undefined);
     Promise.all([
-      requestApi<Summary>('/v1/workspace/mensageria', { signal: controller.signal }),
-      requestApi<FailurePage>(`/v1/workspace/mensageria/falhas?page=${page}&size=25`, { signal: controller.signal }),
+      integrations.messagingStatus(controller.signal),
+      integrations.messagingFailures(page, 25, controller.signal),
     ]).then(([status, failures]) => {
       if (controller.signal.aborted || sequence !== request.current) return;
       setSummary(status);
@@ -43,13 +40,13 @@ function MessagingStatus({ role }: { role: string }) {
       if (!controller.signal.aborted && sequence === request.current) setLoading(false);
     });
     return () => controller.abort();
-  }, [page, revision, role, workspaceRevision]);
-  async function replay(item: Failure) {
+  }, [integrations, page, revision, role, workspaceRevision]);
+  async function replay(item: MessagingFailure) {
     if (!canReplay || writing.current || !item.eventoId || item.resolvidoEm) return;
     writing.current = true;
     setBusy(true); setError('');
     try {
-      await requestApi(`/v1/workspace/mensageria/falhas/${item.id}/reprocessar`, { method: 'POST' });
+      await integrations.replayMessagingFailure(item.id);
       if (mounted.current) setRevision((value) => value + 1);
     } catch (e) {
       if (mounted.current) setError((e as Error).message);

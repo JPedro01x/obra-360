@@ -1,3 +1,4 @@
+import type { PlanChange } from '../domain/bim/modelComparison';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import {
@@ -6,10 +7,10 @@ import {
   opening,
   rounded,
   PlanPoint,
-} from '../services/modelGeometry';
+} from '../domain/bim/modelGeometry';
 import { footprint } from './ModelViewport';
-import { nearestPlanPoint } from '../services/planTopology';
-import { detectRooms, matchRoom } from '../services/planRooms';
+import { nearestPlanPoint } from '../domain/bim/planTopology';
+import { detectRooms, matchRoom } from '../domain/bim/planRooms';
 import { DimensionMarks, RoomMarks } from './PlanAnnotations';
 import type { PlanReference } from '../services/planReference';
 
@@ -19,7 +20,7 @@ export const planChanges = {
   removed: { label: 'Removido', color: '#dc2626' },
   modified: { label: 'Alterado', color: '#ea580c' },
 };
-export type PlanChange = keyof typeof planChanges;
+
 type Drag = {
   kind: 'wall' | 'move' | 'pan' | 'node' | 'measure';
   nodeId?: string;

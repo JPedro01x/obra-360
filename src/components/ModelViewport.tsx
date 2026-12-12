@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { ElementTransform } from '../services/modelTransform';
+import type { ElementTransform } from '../domain/bim/modelTransform';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { anchor, ModelDocument, ModelElement, opening, wallCells } from '../services/modelGeometry';
+import { anchor, ModelDocument, ModelElement, opening, wallCells } from '../domain/bim/modelGeometry';
 import { useAppearance } from './Appearance';
 
 export function ModelViewport({

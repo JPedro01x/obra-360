@@ -1,5 +1,9 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.infrastructure.persistence.adapter.JdbcUsageWindowStore;
+import br.com.obra360.infrastructure.storage.TenantStorageQuota;
+import br.com.obra360.infrastructure.storage.DocumentStorage;
+
 import br.com.obra360.infrastructure.security.TenantContext;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -62,7 +66,7 @@ class PostgresOperationalLimitsIntegrationTest {
             admin.execute("drop schema "+schema+" cascade");
     }
 
-    private SharedUsageLimits limiter() {return new SharedUsageLimits(jdbc,manager,true,SECRET);}
+    private SharedUsageLimits limiter() {return new SharedUsageLimits(new JdbcUsageWindowStore(jdbc,manager),true,SECRET);}
     private TenantStorageQuota quota() {return new TenantStorageQuota(jdbc,manager,10);}
     private DocumentStorage storage(TenantStorageQuota quota) {
         var storage=new DocumentStorage(directory.toString());

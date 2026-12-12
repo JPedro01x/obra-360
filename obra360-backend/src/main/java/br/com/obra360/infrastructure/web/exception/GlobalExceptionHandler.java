@@ -1,6 +1,19 @@
 package br.com.obra360.infrastructure.web.exception;
 
+import br.com.obra360.application.service.AcessoFuncionarioService;
+import br.com.obra360.application.service.ComprasService;
+import br.com.obra360.application.service.RhHistoricoService;
+
+import br.com.obra360.application.service.NfeReceiptService;
+
+import br.com.obra360.application.usecase.GerenciarCronograma;
+import br.com.obra360.application.usecase.GerenciarAtendimento;
+import br.com.obra360.application.usecase.ConsultarSefaz;
+
+import br.com.obra360.application.service.LicencaService.LimiteAtingido;
+
 import br.com.obra360.domain.exception.NfeInvalidaException;
+import br.com.obra360.domain.exception.PeriodoPlanejadoInvalidoException;
 import br.com.obra360.domain.exception.RecursoNaoEncontradoException;
 import jakarta.persistence.OptimisticLockException;
 import org.springframework.http.HttpHeaders;
@@ -22,6 +35,73 @@ import java.time.Instant;
 @RestControllerAdvice
 @lombok.extern.slf4j.Slf4j
 public class GlobalExceptionHandler {
+    @ExceptionHandler(ConsultarSefaz.Falha.class)
+    public ProblemDetail handleSefaz(ConsultarSefaz.Falha ex) {
+        var status = switch (ex.codigo()) {
+            case INVALIDO -> HttpStatus.BAD_REQUEST;
+            case PROIBIDO -> HttpStatus.FORBIDDEN;
+            case INDISPONIVEL -> HttpStatus.SERVICE_UNAVAILABLE;
+        };
+        return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
+    }
+
+    @ExceptionHandler(GerenciarAtendimento.Falha.class)
+    public ProblemDetail handleAtendimento(GerenciarAtendimento.Falha ex) {
+        var status = switch (ex.codigo()) {
+            case INVALIDO -> HttpStatus.BAD_REQUEST;
+            case NAO_ENCONTRADO -> HttpStatus.NOT_FOUND;
+            case CONFLITO -> HttpStatus.CONFLICT;
+        };
+        return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
+    }
+
+    @ExceptionHandler(ComprasService.Falha.class)
+    public ProblemDetail handlePurchase(ComprasService.Falha ex) {
+        var status = switch (ex.codigo()) {
+            case INVALIDO -> HttpStatus.BAD_REQUEST;
+            case NAO_ENCONTRADO -> HttpStatus.NOT_FOUND;
+            case PROIBIDO -> HttpStatus.FORBIDDEN;
+            case CONFLITO -> HttpStatus.CONFLICT;
+        };
+        return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
+    }
+
+    @ExceptionHandler(RhHistoricoService.MotivoObrigatorio.class)
+    public ProblemDetail handleMissingReason(RhHistoricoService.MotivoObrigatorio ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(AcessoFuncionarioService.Falha.class)
+    public ProblemDetail handleEmployeeAccess(AcessoFuncionarioService.Falha ex) {
+        var status = switch (ex.codigo()) {
+            case INVALIDO -> HttpStatus.BAD_REQUEST;
+            case NAO_ENCONTRADO -> HttpStatus.NOT_FOUND;
+            case PROIBIDO -> HttpStatus.FORBIDDEN;
+            case CONFLITO -> HttpStatus.CONFLICT;
+        };
+        return ProblemDetail.forStatusAndDetail(status, ex.getMessage());
+    }
+
+    @ExceptionHandler(NfeReceiptService.NotaInvalida.class)
+    public ProblemDetail handleInvalidInvoice(NfeReceiptService.NotaInvalida ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(NfeReceiptService.SaldoExcedido.class)
+    public ProblemDetail handleInvoiceStockLimit(NfeReceiptService.SaldoExcedido ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(GerenciarCronograma.Conflito.class)
+    public ProblemDetail handleScheduleConflict(GerenciarCronograma.Conflito ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
+    @ExceptionHandler(LimiteAtingido.class)
+    public ProblemDetail handleLicenseLimit(LimiteAtingido ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, ex.getMessage());
+    }
+
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ProblemDetail handleFileLimit(Exception ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.PAYLOAD_TOO_LARGE,"O arquivo excede o limite de 20 MB.");
@@ -37,6 +117,11 @@ public class GlobalExceptionHandler {
         org.hibernate.exception.ConstraintViolationException.class,jakarta.persistence.EntityExistsException.class})
     public ProblemDetail handleIntegrity(Exception ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "O registro já existe ou viola uma referência do cadastro.");
+    }
+
+    @ExceptionHandler(PeriodoPlanejadoInvalidoException.class)
+    public ProblemDetail handleInvalidPlanningPeriod(PeriodoPlanejadoInvalidoException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
     @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)

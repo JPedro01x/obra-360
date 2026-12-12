@@ -1,7 +1,9 @@
 package br.com.obra360.infrastructure.web.controller;
 
 import br.com.obra360.application.service.EstoqueService;
-import br.com.obra360.domain.entity.MovimentacaoEstoqueEntity;
+import br.com.obra360.application.port.out.EntradaEstoqueLegadaPort.Entrada;
+import br.com.obra360.application.port.out.EntradaEstoqueLegadaPort.Movimentacao;
+import br.com.obra360.infrastructure.security.TenantContext;
 import br.com.obra360.infrastructure.web.dto.EntradaNfeDTO;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -21,11 +23,12 @@ public class EstoqueController {
     }
 
     @PostMapping("/movimentacao/nfe")
-    public ResponseEntity<MovimentacaoEstoqueEntity> registrarEntradaNfe(
+    public ResponseEntity<Movimentacao> registrarEntradaNfe(
             @Valid @RequestBody EntradaNfeDTO dto,
             @RequestHeader(value = "X-Usuario-ID", defaultValue = "1") Long usuarioId) {
 
-        MovimentacaoEstoqueEntity movimentacao = estoqueService.processarEntradaNfe(dto, usuarioId);
+        Movimentacao movimentacao = estoqueService.processarEntradaNfe(TenantContext.getCurrentTenant(),
+            new Entrada(dto.sku(), dto.chaveNfe44Digitos(), dto.quantidade(), dto.valorTotal()), usuarioId);
         return ResponseEntity.status(HttpStatus.CREATED).body(movimentacao);
     }
 }

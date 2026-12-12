@@ -1,5 +1,7 @@
 package br.com.obra360.infrastructure.web.controller;
 
+import static br.com.obra360.infrastructure.persistence.adapter.FuncionarioHistoricoMapper.dadosHistorico;
+
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import br.com.obra360.application.service.RhHistoricoService;
@@ -185,13 +187,13 @@ public class ProjetoConfiguracaoController {
         project(id);
         var item = em.find(MaterialPlanejadoObraEntity.class, materialId);
         if (item == null || !id.equals(item.getProjetoObraId())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        return lojas.buscar(item.getNome(), request.localidade().trim());
+        return lojas.buscar(item.getNome(), request.cep().trim());
     }
 
     public record PlannedMaterial(@NotBlank @Size(max=120) String nome,
         @NotNull @DecimalMin("0.001") @Digits(integer=12,fraction=3) java.math.BigDecimal quantidade,
         @NotBlank @Size(max=24) String unidade) {}
-    public record StoreSearch(@NotBlank @Size(min=3,max=100) String localidade) {}
+    public record StoreSearch(@NotBlank @Pattern(regexp="[0-9]{5}-?[0-9]{3}") String cep) {}
 
     @GetMapping("/{id}/configuracao/opcoes")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','INCORPORADOR')")
@@ -225,8 +227,8 @@ public class ProjetoConfiguracaoController {
             if(selectedTeam!=null){var employeeTeam=em.find(EquipeTrabalhoEntity.class,selectedTeam);if(employeeTeam==null||!id.equals(employeeTeam.getProjetoObraId()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"A equipe precisa pertencer a esta obra.");}
             Long previousProjectId=employee.getProjetoObraId();
             Long previousTeamId=employee.getEquipeId();
-            var before=rhHistory.snapshot(employee);employee.setProjetoObraId(id);if(selectedTeam!=null)employee.setEquipeId(selectedTeam);
-            rhHistory.record(employee,before,actor,r.motivo());updated++;
+            var before=rhHistory.snapshot(dadosHistorico(employee));employee.setProjetoObraId(id);if(selectedTeam!=null)employee.setEquipeId(selectedTeam);
+            rhHistory.record(dadosHistorico(employee),before,actor,r.motivo());updated++;
             if(!Objects.equals(previousProjectId,employee.getProjetoObraId()) || !Objects.equals(previousTeamId,employee.getEquipeId())) {
                 var team=employee.getEquipeId()==null?null:em.find(EquipeTrabalhoEntity.class,employee.getEquipeId());
                 String teamLabel=team==null?"":" na equipe "+team.getNomeEquipe();

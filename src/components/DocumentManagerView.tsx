@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ProjectDocument, RoleId, ThemeMode } from '../types';
 import { INITIAL_DOCUMENTS, USER_ROLES } from '../data/mockData';
-import { api } from '../services/api';
+import type { DocumentManagerPort } from '../application/documents/DocumentManagerPort';
 import { 
   FileText, Layers, CheckCircle2, Clock, Upload, 
   Sparkles, Filter, Search, Plus, Eye, History, ShieldCheck, Download, Award, Loader2 
@@ -10,12 +10,14 @@ import {
 interface DocumentManagerViewProps {
   currentRole: RoleId;
   theme: ThemeMode;
+  documentManager: DocumentManagerPort;
   onSendToast: (type: 'success' | 'info' | 'warning' | 'error', title: string, msg: string) => void;
 }
 
 export const DocumentManagerView: React.FC<DocumentManagerViewProps> = ({
   currentRole,
   theme,
+  documentManager,
   onSendToast
 }) => {
   const isDark = theme === 'dark';
@@ -45,11 +47,11 @@ export const DocumentManagerView: React.FC<DocumentManagerViewProps> = ({
   // Initial Async Load
   useEffect(() => {
     async function loadDocs() {
-      const fetched = await api.documents.getByProjectId('PRJ-001');
+      const fetched = await documentManager.getByProjectId('PRJ-001');
       setDocuments(fetched);
     }
     loadDocs();
-  }, []);
+  }, [documentManager]);
 
   const filteredDocs = documents.filter((doc) => {
     const matchesCat = selectedCategory === 'TODOS' || doc.category === selectedCategory;
@@ -65,7 +67,7 @@ export const DocumentManagerView: React.FC<DocumentManagerViewProps> = ({
 
     setIsUploadingAsync(true);
     try {
-      const created = await api.documents.upload({
+      const created = await documentManager.upload({
         projectId: 'PRJ-001',
         title: title.trim(),
         category,
@@ -94,7 +96,7 @@ export const DocumentManagerView: React.FC<DocumentManagerViewProps> = ({
   };
 
   const handleApproveDocument = async (id: string) => {
-    await api.documents.approve(id);
+    await documentManager.approve(id);
     setDocuments((prev) =>
       prev.map((d) => (d.id === id ? { ...d, status: 'APROVADO' } : d))
     );

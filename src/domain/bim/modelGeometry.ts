@@ -1,5 +1,5 @@
 import { topologyValidation } from './planTopology';
-import type { SavedPlanReference } from './planReference';
+import type { SavedPlanReference } from './savedPlanReference';
 export type ElementType = 'PAREDE' | 'LAJE' | 'PILAR' | 'PORTA' | 'JANELA' | 'MALHA_IFC';
 export type ModelFloor = { id: string; nome: string; cota: number; altura: number };
 export type ModelElement = {

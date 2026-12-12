@@ -1,9 +1,9 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ModelDraft, ModelElement } from '../services/modelGeometry';
-import { anchor } from '../services/modelGeometry';
-import { dimensionGeometry, wallEnds } from '../services/planTopology';
-import { detectRooms, matchRoom } from '../services/planRooms';
+import type { ModelDraft, ModelElement } from '../domain/bim/modelGeometry';
+import { anchor } from '../domain/bim/modelGeometry';
+import { dimensionGeometry, wallEnds } from '../domain/bim/planTopology';
+import { detectRooms, matchRoom } from '../domain/bim/planRooms';
 import { DimensionMarks, RoomMarks } from './PlanAnnotations';
 
 export type SheetSettings = {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import type { ModelDraft } from '../services/modelGeometry';
+import type { ModelDraft } from '../domain/bim/modelGeometry';
 import { ModelPlan } from './ModelPlan';
 import { ModelViewport } from './ModelViewport';
 import { PlanTools } from './PlanTools';

@@ -1,4 +1,6 @@
 package br.com.obra360.application.service;
+import br.com.obra360.infrastructure.storage.TenantStorageQuota;
+import br.com.obra360.infrastructure.storage.DocumentStorage;
 
 import br.com.obra360.infrastructure.security.TenantContext;
 import org.junit.jupiter.api.*;

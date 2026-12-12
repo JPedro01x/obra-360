@@ -1,15 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { BusinessManagementPort, Option, OrderAction, OrderData, Page, Row, View } from '../application/management/BusinessManagementPort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import { OperationForm, type OperationDefinition } from './OperationForms';
 import { localCalendarDate } from '../utils/planningDates';
 import './recordDetails.css';
 import './businessManagement.css';
-import { parseBankCsv } from '../services/bankCsv';
-type Row = Record<string, string | number | boolean | null>;
-type Option = { id: number; nome: string };
-type Page = { items: Row[]; total: number; page: number };
-type View = 'orcamentos' | 'titulos' | 'baixas' | 'extrato' | 'pedidos';
+import { parseBankCsv } from '../application/management/bankCsv';
 const financial = ['SUPER_ADMIN', 'FINANCEIRO'];
 const managers = ['SUPER_ADMIN', 'GERENTE_OBRA', 'INCORPORADOR'];
 const columns: Record<View, [string, string, string?][]> = {
@@ -85,9 +81,11 @@ const amountField = (name: string, label: string) => ({
 export function BusinessManagement({
   role,
   ordersOnly = false,
+  business,
 }: {
   role: string;
   ordersOnly?: boolean;
+  business: BusinessManagementPort;
 }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [view, setView] = useState<View>(ordersOnly ? 'pedidos' : 'orcamentos');
@@ -112,15 +110,8 @@ export function BusinessManagement({
     if (!project) return () => controller.abort();
     setLoading(true);
     Promise.all([
-      requestApi<Page>(
-        `/v1/workspace/gestao/registros/${view}?projetoObraId=${project}&page=${page}`,
-        { signal: controller.signal },
-      ),
-      readFinance
-        ? requestApi<Record<string, unknown>>(`/v1/workspace/gestao/resumo/${project}`, {
-            signal: controller.signal,
-          })
-        : Promise.resolve(null),
+      business.records(view, project, page, controller.signal),
+      readFinance ? business.summary(project, controller.signal) : Promise.resolve(null),
     ])
       .then(([rows, metrics]) => {
         if (!controller.signal.aborted) {
@@ -135,7 +126,7 @@ export function BusinessManagement({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [project, view, page, revision, readFinance, workspaceRevision]);
+  }, [business, project, view, page, revision, readFinance, workspaceRevision]);
   function saved() {
     setOperation(null);
     setCreatingOrder(false);
@@ -233,7 +224,7 @@ export function BusinessManagement({
         extrato e conferência do responsável.
       </p>
       <div className="ws-detail-tools">
-        <RemoteSelect
+        <RemoteSelect business={business}
           label="Obra da gestão"
           source="projetos"
           value={project}
@@ -270,25 +261,56 @@ export function BusinessManagement({
         </nav>
       )}
       {summary && (
-        <section className="ws-detail-metrics" aria-label="Orçamento e custos da obra">
-          {[
-            ['investimentoAprovado', 'Investimento aprovado'],
-            ['despesasComprometidas', 'Despesas comprometidas'],
-            ['creditosDevolucao', 'Créditos por devolução'],
-            ['despesasLiquidasComprometidas', 'Compromissos menos devoluções'],
-            ['pagamentosRegistrados', 'Pagamentos registrados'],
-            ['saldoPagar', 'Saldo a pagar'],
-            ['receitasPrevistas', 'Receitas previstas'],
-            ['recebimentosRegistrados', 'Recebimentos registrados'],
-            ['saldoReceber', 'Saldo a receber'],
-            ['saldoOrcamento', 'Orçamento menos compromissos'],
-          ].map(([key, label]) => (
-            <article key={key}>
-              <h3>{label}</h3>
-              <strong>{money(summary[key])}</strong>
-            </article>
-          ))}
-        </section>
+        <>
+          <h2>Dados financeiros lançados</h2>
+          <p className="ws-help">
+            Valores do orçamento aprovado, contas e baixas cadastradas no financeiro. Campos zerados
+            indicam que ainda não há lançamentos desse tipo para esta obra.
+          </p>
+          <section className="ws-detail-metrics" aria-label="Dados financeiros lançados">
+            {[
+              ['investimentoAprovado', 'Investimento aprovado'],
+              ['despesasComprometidas', 'Despesas comprometidas'],
+              ['creditosDevolucao', 'Créditos por devolução'],
+              ['despesasLiquidasComprometidas', 'Compromissos menos devoluções'],
+              ['pagamentosRegistrados', 'Pagamentos registrados'],
+              ['saldoPagar', 'Saldo a pagar'],
+              ['receitasPrevistas', 'Receitas previstas'],
+              ['recebimentosRegistrados', 'Recebimentos registrados'],
+              ['saldoReceber', 'Saldo a receber'],
+              ['saldoOrcamento', 'Orçamento menos compromissos'],
+            ].map(([key, label]) => (
+              <article key={key}>
+                <h3>{label}</h3>
+                <strong>{money(summary[key])}</strong>
+              </article>
+            ))}
+          </section>
+          <h2>Indicadores operacionais persistidos</h2>
+          <p className="ws-help">
+            Dados cadastrados em projetos, contratos, compras e unidades. Contratos e valores de
+            venda não significam que houve pagamento ou recebimento.
+          </p>
+          <section className="ws-detail-metrics" aria-label="Indicadores operacionais persistidos">
+            {[
+              ['vgvEstimado', 'VGV estimado do projeto', 'money'],
+              ['contratosAtivos', 'Valor de contratos ativos', 'money'],
+              ['pedidosEmitidos', 'Pedidos emitidos ou recebidos', 'count'],
+              ['valorPedidosEmitidos', 'Valor das propostas dos pedidos', 'money'],
+              ['unidadesVendidas', 'Unidades marcadas como vendidas', 'count'],
+              ['valorTabelaUnidadesVendidas', 'Valor de tabela dessas unidades', 'money'],
+            ].map(([key, label, format]) => (
+              <article key={key}>
+                <h3>{label}</h3>
+                <strong>
+                  {format === 'money'
+                    ? money(summary[key])
+                    : Number(summary[key] ?? 0).toLocaleString('pt-BR')}
+                </strong>
+              </article>
+            ))}
+          </section>
+        </>
       )}
       {notice && (
         <p className="ws-notice" role="status">
@@ -529,13 +551,13 @@ export function BusinessManagement({
         <OperationForm definition={operation} onClose={() => setOperation(null)} onSaved={saved} />
       )}
       {creatingOrder && (
-        <OrderForm project={project} onClose={() => setCreatingOrder(false)} onSaved={saved} />
+        <OrderForm business={business} project={project} onClose={() => setCreatingOrder(false)} onSaved={saved} />
       )}
       {importing && (
-        <BankImport project={project} onClose={() => setImporting(false)} onSaved={saved} />
+        <BankImport business={business} project={project} onClose={() => setImporting(false)} onSaved={saved} />
       )}
       {order && (
-        <OrderDetails
+        <OrderDetails business={business}
           id={order}
           role={role}
           onClose={() => {
@@ -554,6 +576,7 @@ function RemoteSelect({
   onChange,
   project,
   required = false,
+  business,
 }: {
   label: string;
   source: string;
@@ -561,6 +584,7 @@ function RemoteSelect({
   onChange: (value: string) => void;
   project?: string;
   required?: boolean;
+  business: BusinessManagementPort;
 }) {
   const [query, setQuery] = useState(''),
     [rows, setRows] = useState<Option[]>([]),
@@ -571,12 +595,9 @@ function RemoteSelect({
     const token = ++request.current;
     const c = new AbortController();
     const timer = setTimeout(() => {
-      requestApi<Option[]>(
-        `/v1/workspace/opcoes/${source}?q=${encodeURIComponent(query)}${project ? `&projetoObraId=${project}` : ''}`,
-        { signal: c.signal },
-      )
+      business.options(source, query, project, c.signal)
         .then((result) => {
-          if (token === request.current) {
+          if (!c.signal.aborted && token === request.current) {
             setRows(result);
             setError('');
           }
@@ -589,7 +610,7 @@ function RemoteSelect({
       clearTimeout(timer);
       c.abort();
     };
-  }, [query, source, project]);
+  }, [business, query, source, project]);
   const options =
     selected && selected.id === Number(value) && !rows.some((r) => r.id === selected.id)
       ? [selected, ...rows]
@@ -662,20 +683,16 @@ function Modal({
     </dialog>
   );
 }
-type OrderData = {
-  pedido: Row;
-  fornecedor: string;
-  itens: [number, number, string, string, number, number, number, number][];
-  eventos: Row[];
-};
 function OrderForm({
   project,
   onClose,
   onSaved,
+  business,
 }: {
   project: string;
   onClose: () => void;
   onSaved: () => void;
+  business: BusinessManagementPort;
 }) {
   const [supplier, setSupplier] = useState(''),
     [items, setItems] = useState([
@@ -693,20 +710,14 @@ function OrderForm({
     setBusy(true);
     setError('');
     try {
-      await requestApi('/v1/workspace/gestao/pedidos', {
-        method: 'POST',
-        body: JSON.stringify({
-          projetoObraId: Number(project),
-          fornecedorB2bId: Number(supplier),
-          justificativa: form.get('justificativa'),
-          referenciaProposta: form.get('referenciaProposta'),
-          vencimento: form.get('vencimento'),
-          itens: items.map((i) => ({
-            itemEstoqueId: Number(i.stock),
-            quantidade: Number(i.quantity),
-            valorUnitario: Number(i.price),
-          })),
-        }),
+      await business.createOrder({
+        projetoObraId: Number(project), fornecedorB2bId: Number(supplier),
+        justificativa: form.get('justificativa')?.toString() ?? null,
+        referenciaProposta: form.get('referenciaProposta')?.toString() ?? null,
+        vencimento: form.get('vencimento')?.toString() ?? null,
+        itens: items.map((i) => ({
+          itemEstoqueId: Number(i.stock), quantidade: Number(i.quantity), valorUnitario: Number(i.price),
+        })),
       });
       onSaved();
     } catch (e) {
@@ -719,7 +730,7 @@ function OrderForm({
     <Modal title="Novo pedido de materiais" onClose={onClose} busy={busy}>
       <form onSubmit={submit}>
         <fieldset disabled={busy} style={{ border: 0, padding: 0, minWidth: 0 }}>
-          <RemoteSelect
+          <RemoteSelect business={business}
             label="Fornecedor do pedido"
             source="fornecedores"
             value={supplier}
@@ -750,7 +761,7 @@ function OrderForm({
               }}
             >
               <legend>Material {index + 1}</legend>
-              <RemoteSelect
+              <RemoteSelect business={business}
                 label={`Material ${index + 1}`}
                 source="estoque"
                 project={project}
@@ -823,7 +834,7 @@ function OrderForm({
     </Modal>
   );
 }
-function OrderDetails({ id, role, onClose }: { id: string; role: string; onClose: () => void }) {
+function OrderDetails({ id, role, onClose, business }: { id: string; role: string; onClose: () => void; business: BusinessManagementPort }) {
   const [data, setData] = useState<OrderData | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -834,22 +845,19 @@ function OrderDetails({ id, role, onClose }: { id: string; role: string; onClose
     [key, setKey] = useState(() => crypto.randomUUID());
   useEffect(() => {
     const c = new AbortController();
-    requestApi<OrderData>(`/v1/workspace/gestao/pedidos/${id}`, { signal: c.signal })
-      .then(setData)
+    business.order(id, c.signal)
+      .then((result) => { if (!c.signal.aborted) setData(result); })
       .catch((e) => {
         if (!c.signal.aborted) setError(e.message);
       });
     return () => c.abort();
-  }, [id, revision]);
-  async function post(path: string, extra: Record<string, unknown> = {}) {
+  }, [business, id, revision]);
+  async function post(path: OrderAction, extra: Record<string, unknown> = {}) {
     if (!data || busy) return;
     setBusy(true);
     setError('');
     try {
-      await requestApi(`/v1/workspace/gestao/pedidos/${id}/${path}`, {
-        method: 'POST',
-        body: JSON.stringify({ versao: data.pedido.versao, ...extra }),
-      });
+      await business.changeOrder(id, path, { versao: data.pedido.versao, ...extra });
       setKind(null);
       setValues({});
       setNote('');
@@ -1073,10 +1081,12 @@ function BankImport({
   project,
   onClose,
   onSaved,
+  business,
 }: {
   project: string;
   onClose: () => void;
   onSaved: () => void;
+  business: BusinessManagementPort;
 }) {
   const [text, setText] = useState('identificador;data;descricao;valor\n'),
     [account, setAccount] = useState(''),
@@ -1092,10 +1102,7 @@ function BankImport({
           try {
             const linhas = parseBankCsv(text);
             setBusy(true);
-            await requestApi('/v1/workspace/gestao/extrato/importar', {
-              method: 'POST',
-              body: JSON.stringify({ projetoObraId: Number(project), conta: account, linhas }),
-            });
+            await business.importBankCsv(Number(project), account, linhas);
             onSaved();
           } catch (e) {
             setError((e as Error).message);

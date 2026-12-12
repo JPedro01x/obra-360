@@ -524,11 +524,11 @@ export function rowOperations(
     }
     if (row.status === 'APROVADO' && permitted(commercial))
       actions.push({
-        title: 'Registrar pedido no Obra360',
+        title: 'Emitir pedido e conta a pagar',
         path: `/compras/${id}/pedido`,
         roles: [],
-        fields: [],
-        success: 'Pedido interno registrado. Este fluxo não transmite o pedido a um sistema externo do fornecedor.',
+        fields: [{ name: 'vencimento', label: 'Vencimento informado pelo fornecedor', type: 'date' }],
+        success: 'Pedido e conta a pagar registrados. O pedido não é enviado a sistemas externos do fornecedor.',
       });
     if (row.status === 'PEDIDO' && permitted(['SUPER_ADMIN', 'GERENTE_OBRA', 'ALMOXARIFE']))
       actions.push({

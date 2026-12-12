@@ -3,11 +3,12 @@ package br.com.obra360.application.service;
 import br.com.obra360.domain.entity.UsuarioEntity;
 import br.com.obra360.infrastructure.security.JwtService;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.TypedQuery;
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.server.ResponseStatusException;
+import br.com.obra360.application.port.out.VerificarIdentidadeGooglePort;
+import br.com.obra360.application.service.GoogleIdentityService.Falha;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -27,17 +28,16 @@ class GoogleFirstLoginTest {
             .perfil("SUPER_ADMIN").ativo(true).build();
         when(candidates.getResultList()).thenReturn(List.of(user));
         when(tokens.issue(user)).thenReturn("session");
-        var service = spy(new GoogleIdentityService(mock(IntegrationConfig.class), em, tokens));
-        Jwt verifiedIdentity = Jwt.withTokenValue("credential").header("alg", "RS256")
-            .subject("verified-google-subject").claim("email", user.getEmail()).build();
-        doReturn(verifiedIdentity).when(service).verify("credential", "nonce");
-
-        assertEquals(403, assertThrows(ResponseStatusException.class,
-            () -> service.login("credential", "nonce")).getStatusCode().value());
+        var verifier = mock(VerificarIdentidadeGooglePort.class);
+        var service = new GoogleIdentityService(verifier, new br.com.obra360.infrastructure.persistence.adapter.AcessoGoogleJpaAdapter(em, tokens));
+        when(verifier.verify("credential", "nonce")).thenReturn(
+            new VerificarIdentidadeGooglePort.Identidade("verified-google-subject", user.getEmail()));
+        assertEquals(GoogleIdentityService.Motivo.SEM_AUTORIZACAO, assertThrows(Falha.class,
+            () -> service.login("credential", "nonce")).motivo());
         user.setGoogleLoginAutorizado(true);
         user.setAtivo(false);
-        assertEquals(401, assertThrows(ResponseStatusException.class,
-            () -> service.login("credential", "nonce")).getStatusCode().value());
+        assertEquals(GoogleIdentityService.Motivo.CONTA_INDISPONIVEL, assertThrows(Falha.class,
+            () -> service.login("credential", "nonce")).motivo());
         assertNull(user.getGoogleSubject());
         user.setAtivo(true);
 
@@ -46,5 +46,18 @@ class GoogleFirstLoginTest {
         assertFalse(user.isGoogleLoginAutorizado());
         assertEquals("SUPER_ADMIN", user.getPerfil());
         verify(tokens, times(1)).issue(user);
+
+        when(em.find(UsuarioEntity.class, user.getId(), LockModeType.PESSIMISTIC_WRITE)).thenReturn(user);
+        service.link(user.getId(), "credential", "nonce");
+        when(verifier.verify("wrong-email", "nonce")).thenReturn(
+            new VerificarIdentidadeGooglePort.Identidade("another-subject", "another@gmail.com"));
+        assertEquals(GoogleIdentityService.Motivo.EMAIL_DIFERENTE,
+            assertThrows(Falha.class, () -> service.link(user.getId(), "wrong-email", "nonce")).motivo());
+        when(verifier.verify("wrong-subject", "nonce")).thenReturn(
+            new VerificarIdentidadeGooglePort.Identidade("another-subject", user.getEmail()));
+        assertEquals(GoogleIdentityService.Motivo.OUTRA_IDENTIDADE,
+            assertThrows(Falha.class, () -> service.link(user.getId(), "wrong-subject", "nonce")).motivo());
+        assertEquals("verified-google-subject", user.getGoogleSubject());
+        verify(em, times(1)).persist(any(br.com.obra360.domain.entity.LogAuditoriaEntity.class));
     }
 }

@@ -1,7 +1,7 @@
 package br.com.obra360.infrastructure.web.controller;
 
 import br.com.obra360.application.service.CronogramaDomainService;
-import br.com.obra360.domain.entity.EtapaCronogramaEntity;
+import br.com.obra360.application.port.out.CronogramaPort.Etapa;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -22,21 +22,21 @@ public class CronogramaController {
     private final CronogramaDomainService cronogramaService;
 
     @PostMapping("/etapas")
-    public ResponseEntity<EtapaCronogramaEntity> criarEtapa(@Valid @RequestBody EtapaCronogramaEntity etapa) {
-        EtapaCronogramaEntity salva = cronogramaService.criarEtapa(etapa);
+    public ResponseEntity<Etapa> criarEtapa(@Valid @RequestBody Etapa etapa) {
+        Etapa salva = cronogramaService.criarEtapa(etapa);
         return ResponseEntity.status(HttpStatus.CREATED).body(salva);
     }
 
     @GetMapping("/projeto/{projetoId}")
-    public ResponseEntity<List<EtapaCronogramaEntity>> listarPorProjeto(@PathVariable Long projetoId) {
-        List<EtapaCronogramaEntity> etapas = cronogramaService.listarEtapasPorProjeto(projetoId);
+    public ResponseEntity<List<Etapa>> listarPorProjeto(@PathVariable Long projetoId) {
+        List<Etapa> etapas = cronogramaService.listarEtapasPorProjeto(projetoId);
         return ResponseEntity.ok(etapas);
     }
 
     @PatchMapping("/etapas/{etapaId}/progresso")
-    public ResponseEntity<EtapaCronogramaEntity> atualizarProgresso(@PathVariable Long etapaId, @RequestBody Map<String, BigDecimal> payload) {
+    public ResponseEntity<Etapa> atualizarProgresso(@PathVariable Long etapaId, @RequestBody Map<String, BigDecimal> payload) {
         BigDecimal novoPercentual = payload.get("percentualExecutado");
-        EtapaCronogramaEntity atualizada = cronogramaService.atualizarProgressoEtapa(etapaId, novoPercentual);
+        Etapa atualizada = cronogramaService.atualizarProgressoEtapa(etapaId, novoPercentual);
         return ResponseEntity.ok(atualizada);
     }
 

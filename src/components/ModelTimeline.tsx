@@ -1,25 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { requestApi } from '../services/http';
+import type { ModelHistoryPort, ModelRevision } from '../application/bim/ModelHistoryPort';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-import type { ModelDraft } from '../services/modelGeometry';
-import type { SavedPlanReference } from '../services/planReference';
 import { ModelPreview } from './ModelPreview';
 
-type Frame = ModelDraft & { numero: number; motivo: string; criadoEm: string; referencia?: SavedPlanReference | null };
-
-export function ModelTimeline({ modelId, last }: { modelId: number; last: number }) {
+export function ModelTimeline({ modelId, last, history }: { modelId: number; last: number; history: ModelHistoryPort }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [number, setNumber] = useState(1);
   const [playing, setPlaying] = useState(false);
-  const [frame, setFrame] = useState<Frame>();
+  const [frame, setFrame] = useState<ModelRevision>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    requestApi<Frame>(`/v1/workspace/modelador/modelos/${modelId}/revisoes/${number}`, {
-      signal: controller.signal,
-    })
+    history.revision(modelId, number, controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) setFrame(next);
       })
@@ -29,7 +23,7 @@ export function ModelTimeline({ modelId, last }: { modelId: number; last: number
         setPlaying(false);
       });
     return () => controller.abort();
-  }, [modelId, number, retry, workspaceRevision]);
+  }, [history, modelId, number, retry, workspaceRevision]);
 
   useEffect(() => {
     if (!playing || frame?.numero !== number || number >= last) return;

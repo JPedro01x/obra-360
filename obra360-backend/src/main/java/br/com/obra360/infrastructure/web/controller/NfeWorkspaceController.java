@@ -1,6 +1,8 @@
 package br.com.obra360.infrastructure.web.controller;
 
 import br.com.obra360.application.service.NfeReceiptService;
+import br.com.obra360.infrastructure.security.TenantContext;
+import org.springframework.web.server.ResponseStatusException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
@@ -23,17 +25,17 @@ public class NfeWorkspaceController {
     @GetMapping
     public NfeReceiptService.InvoicePage list(@RequestParam(defaultValue = "0") int page,
         @RequestParam(defaultValue = "25") int size, @RequestParam(defaultValue = "") String q) {
-        return service.list(page, size, q);
+        return service.list(tenant(), page, size, q);
     }
 
     @GetMapping("/{id}")
-    public NfeReceiptService.InvoiceDetail detail(@PathVariable Long id) { return service.detail(id); }
+    public NfeReceiptService.InvoiceDetail detail(@PathVariable Long id) { return service.detail(tenant(), id); }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','ALMOXARIFE')")
     public NfeReceiptService.InvoiceSummary create(@Valid @RequestBody CreateInvoice request, Authentication auth) {
-        return service.create(new NfeReceiptService.CreateInvoice(request.chaveNfe(), request.fornecedorId(),
+        return service.create(tenant(), new NfeReceiptService.CreateInvoice(request.chaveNfe(), request.fornecedorId(),
             request.numero(), request.dataEmissao(), request.valorTotal(), request.itens().stream()
                 .map(i -> new NfeReceiptService.InvoiceItemInput(i.itemEstoqueId(), i.quantidade(), i.valorUnitario())).toList()),
             Long.valueOf(auth.getName()));
@@ -42,13 +44,19 @@ public class NfeWorkspaceController {
     @PostMapping("/{id}/registrar-entrada")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ALMOXARIFE')")
     public NfeReceiptService.InvoiceSummary registerStockEntry(@PathVariable Long id, Authentication auth) {
-        return service.registerStockEntry(id, Long.valueOf(auth.getName()));
+        return service.registerStockEntry(tenant(), id, Long.valueOf(auth.getName()));
     }
 
     @PostMapping("/{id}/cancelar")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','ALMOXARIFE')")
     public NfeReceiptService.InvoiceSummary cancelPending(@PathVariable Long id, @Valid @RequestBody CancelInvoice request, Authentication auth) {
-        return service.cancelPending(id, Long.valueOf(auth.getName()), request.justificativa());
+        return service.cancelPending(tenant(), id, Long.valueOf(auth.getName()), request.justificativa());
+    }
+
+    private Long tenant() {
+        Long tenant = TenantContext.getCurrentTenant();
+        if (tenant == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        return tenant;
     }
 
     public record CreateInvoice(@NotBlank @Pattern(regexp = "[0-9]{44}") String chaveNfe,
