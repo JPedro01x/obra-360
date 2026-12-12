@@ -158,7 +158,9 @@ public class RecursosHumanosController {
         Long account=r.usuarioId()!=null?r.usuarioId():e.getUsuarioId();
         if(id!=null && !Objects.equals(account,e.getUsuarioId()) && !"SUPER_ADMIN".equals(operation.member(Long.valueOf(a.getName())).getPerfil()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Somente o administrador pode substituir a conta vinculada.");
-        var access=(id==null || account!=null)?acessos.provision(tenant(),account,id,r.nome(),r.email(),Long.valueOf(a.getName())):null;
+        if(id==null&&account==null&&(r.senhaInicial()==null||r.senhaInicial().isBlank()))
+            throw bad("Informe e-mail e senha inicial para criar o acesso do funcionário.");
+        var access=(id==null || account!=null)?acessos.provision(tenant(),account,id,r.nome(),r.email(),r.senhaInicial(),Long.valueOf(a.getName())):null;
         e.setMatricula(r.matricula().trim());e.setNome(r.nome().trim());e.setCpf(r.cpf());e.setEmail(r.email());e.setTelefone(r.telefone());e.setNascimento(r.nascimento());e.setAdmissao(r.admissao());e.setVinculo(r.vinculo());e.setDepartamentoId(r.departamentoId());e.setCargoId(r.cargoId());e.setProjetoObraId(r.projetoObraId());e.setEquipeId(r.equipeId());if(access!=null)e.setUsuarioId(access.usuarioId());e.setSalarioBase(r.salarioBase());e.setJornadaSemanalMinutos(r.jornadaSemanalMinutos());if(id==null)e.setSituacao("ATIVO");save(e,a);historico.record(dadosHistorico(e),before,Long.valueOf(a.getName()),r.motivoAlteracao());
         Map<String,Object> result=mapper.convertValue(e,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
         if(access!=null && access.initial()!=null) result.put("acessoInicial",access.initial());
@@ -227,7 +229,7 @@ public class RecursosHumanosController {
     private boolean validCpf(String cpf){if(!cpf.matches("[0-9]{11}")||cpf.chars().distinct().count()==1)return false;for(int len=9;len<=10;len++){int sum=0;for(int i=0;i<len;i++)sum+=(cpf.charAt(i)-'0')*(len+1-i);int digit=11-sum%11;if(digit>=10)digit=0;if(digit!=cpf.charAt(len)-'0')return false;}return true;}
 
     public record StructureRequest(@NotBlank @Pattern(regexp="DEPARTAMENTO|CARGO") String tipo,@NotBlank @Size(max=150) String nome,Long departamentoId,@NotNull Boolean ativo){}
-    public record EmployeeRequest(@NotBlank @Size(max=30) String matricula,@NotBlank @Size(max=150) String nome,@NotBlank @Pattern(regexp="[0-9]{11}") String cpf,@Email @Size(max=120) String email,@Size(max=30) String telefone,LocalDate nascimento,@NotNull LocalDate admissao,@NotBlank @Pattern(regexp="CLT|PJ|ESTAGIO|APRENDIZ|TEMPORARIO|AUTONOMO") String vinculo,@NotNull Long departamentoId,@NotNull Long cargoId,Long projetoObraId,Long equipeId,Long usuarioId,@NotNull @DecimalMin("0") @Digits(integer=13,fraction=2) BigDecimal salarioBase,@Min(1) @Max(10080) int jornadaSemanalMinutos,@Size(max=500) String motivoAlteracao){}
+    public record EmployeeRequest(@NotBlank @Size(max=30) String matricula,@NotBlank @Size(max=150) String nome,@NotBlank @Pattern(regexp="[0-9]{11}") String cpf,@Email @Size(max=120) String email,@Size(max=72) String senhaInicial,@Size(max=30) String telefone,LocalDate nascimento,@NotNull LocalDate admissao,@NotBlank @Pattern(regexp="CLT|PJ|ESTAGIO|APRENDIZ|TEMPORARIO|AUTONOMO") String vinculo,@NotNull Long departamentoId,@NotNull Long cargoId,Long projetoObraId,Long equipeId,Long usuarioId,@NotNull @DecimalMin("0") @Digits(integer=13,fraction=2) BigDecimal salarioBase,@Min(1) @Max(10080) int jornadaSemanalMinutos,@Size(max=500) String motivoAlteracao){}
     public record TerminationRequest(@NotNull @PastOrPresent LocalDate data,@Min(0) long versao){}
     public record VersionRequest(@Min(0) long versao){}
     public record AttendanceRequest(@NotNull Long funcionarioId,@NotNull LocalDate data,@NotNull LocalTime entrada,LocalTime saidaIntervalo,LocalTime retornoIntervalo,@NotNull LocalTime saida,@Size(max=500) String observacao){}

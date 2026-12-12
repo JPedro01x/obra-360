@@ -1,8 +1,7 @@
 package br.com.obra360.application.service;
 
 import br.com.obra360.application.port.out.AcessoFuncionarioPort;
-import java.security.SecureRandom;
-import java.util.Base64;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Set;
 
@@ -10,7 +9,6 @@ public final class AcessoFuncionarioService {
     private static final Set<String> PERFIS_EXTERNOS = Set.of("CLIENTE", "FORNECEDOR", "CORRETOR", "LOCADOR_MAQUINAS", "INVESTIDOR");
     private final AcessoFuncionarioPort port;
     private final LicencaService licenses;
-    private final SecureRandom random = new SecureRandom();
 
     public AcessoFuncionarioService(AcessoFuncionarioPort port, LicencaService licenses) {
         this.port = port;
@@ -30,13 +28,13 @@ public final class AcessoFuncionarioService {
         public Codigo codigo() { return codigo; }
     }
 
-    public record InitialAccess(Long usuarioId, String email, String senha, String perfil) {
+    public record InitialAccess(Long usuarioId, String email, String perfil) {
         @Override public String toString() { return "InitialAccess[usuarioId=" + usuarioId + "]"; }
     }
 
     public record Provision(Long usuarioId, InitialAccess initial) {}
 
-    public Provision provision(Long empresaId, Long existingId, Long employeeId, String name, String email, Long actor) {
+    public Provision provision(Long empresaId, Long existingId, Long employeeId, String name, String email, String initialPassword, Long actor) {
         return port.emTransacao(tx -> {
             if (existingId != null) {
                 var user = tx.bloquearConta(existingId);
@@ -56,15 +54,16 @@ public final class AcessoFuncionarioService {
             if (email == null || !email.trim().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+"))
                 throw new Falha(Codigo.INVALIDO, "Informe o e-mail do funcionário para criar o login.");
             String login = email.trim().toLowerCase(Locale.ROOT);
+            if (initialPassword == null || initialPassword.length() < 12
+                || initialPassword.getBytes(StandardCharsets.UTF_8).length > 72) {
+                throw new Falha(Codigo.INVALIDO, "Informe uma senha inicial com pelo menos 12 caracteres e até 72 bytes.");
+            }
             licenses.user(empresaId, false);
             if (tx.emailOcupado(login))
                 throw new Falha(Codigo.CONFLITO, "E-mail já utilizado. Vincule a conta existente ou informe outro e-mail.");
-            byte[] bytes = new byte[18];
-            random.nextBytes(bytes);
-            String password = "Aa1!" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
             String nome = name.trim();
-            var user = tx.criarColaborador(empresaId, nome.substring(0, Math.min(nome.length(), 100)), login, password, actor);
-            return new Provision(user.id(), new InitialAccess(user.id(), login, password, user.perfil()));
+            var user = tx.criarColaborador(empresaId, nome.substring(0, Math.min(nome.length(), 100)), login, initialPassword, actor);
+            return new Provision(user.id(), new InitialAccess(user.id(), login, user.perfil()));
         });
     }
 

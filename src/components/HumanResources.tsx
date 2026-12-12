@@ -7,8 +7,6 @@ import {
   Search,
   Users,
   X,
-  Eye,
-  EyeOff,
 } from 'lucide-react';
 import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
@@ -32,6 +30,7 @@ type Field = {
   optional?: boolean;
   min?: number;
   max?: number;
+  minLength?: number;
   step?: string;
   value?: string;
   maxLength?: number;
@@ -70,12 +69,18 @@ const sections: Section[] = [
     title: 'Funcionários',
     singular: 'funcionário',
     description:
-      'Admissão, vínculo, remuneração e alocação. Novos cadastros criam login pelo e-mail e senha inicial, com acesso de Colaborador.',
+      'Admissão, vínculo, remuneração e alocação. Para criar um acesso, informe e-mail e senha inicial; ao vincular uma conta existente, não é preciso redefinir a senha.',
     fields: [
       f('matricula', 'Matrícula', { maxLength: 30 }),
       f('nome', 'Nome completo', { maxLength: 150 }),
       f('cpf', 'CPF (somente dígitos)', { maxLength: 11, readonly: true }),
       f('email', 'E-mail', { type: 'email', optional: true, maxLength: 120 }),
+      f('senhaInicial', 'Senha inicial da plataforma', {
+        type: 'password',
+        optional: true,
+        minLength: 12,
+        maxLength: 72,
+      }),
       f('telefone', 'Telefone', { optional: true, maxLength: 30 }),
       date('nascimento', 'Nascimento', true),
       { ...date('admissao', 'Data de admissão'), readonly: true },
@@ -461,7 +466,11 @@ function RhModal({
                 <label key={field.name} className={field.type === 'textarea' ? 'rh-wide' : ''}>
                   <span>
                     {field.label}
-                    {field.optional ? ' (opcional)' : ''}
+                      {(field.name === 'senhaInicial'
+                        ? Boolean(values.usuarioId)
+                        : field.optional)
+                        ? ' (opcional)'
+                        : ''}
                   </span>
                   {field.source ? (
                     <RhSelect lookup={hrOptionsApi}
@@ -533,7 +542,7 @@ function RhModal({
                       aria-label={field.label}
                       name={field.name}
                       type={field.type || 'text'}
-                      required={!field.optional}
+                      required={field.name === 'senhaInicial' ? !values.usuarioId : !field.optional}
                       min={
                         planningMinimum(
                           planningFields.find((item) => item.name === field.name)!,
@@ -549,6 +558,7 @@ function RhModal({
                           : field.max
                       }
                       step={field.step}
+                      minLength={field.minLength}
                       maxLength={field.maxLength}
                       readOnly={editing && field.readonly}
                       disabled={busy}
@@ -556,6 +566,13 @@ function RhModal({
                       autoComplete="off"
                       onChange={(e) => setValues((v) => ({ ...v, [field.name]: e.target.value }))}
                     />
+                  )}
+                  {field.name === 'senhaInicial' && (
+                    <small className="ws-help">
+                      Obrigatória para criar uma conta nova: mínimo 12 caracteres. O funcionário
+                      deverá trocá-la no primeiro acesso. Se vincular uma conta existente, deixe em
+                      branco.
+                    </small>
                   )}
                 </label>
               ))}
@@ -683,7 +700,7 @@ export function HumanResources() {
         fields:
           sectionId === 'funcionarios'
             ? [
-                ...section.fields,
+                ...section.fields.filter((field) => field.name !== 'senhaInicial'),
                 f('motivoAlteracao', 'Motivo da alteração funcional', {
                   type: 'textarea',
                   optional: true,
@@ -1138,10 +1155,9 @@ export function HumanResources() {
   );
 }
 
-type InitialAccess = { usuarioId: number; email: string; senha: string; perfil: string };
+type InitialAccess = { usuarioId: number; email: string; perfil: string };
 function InitialAccessDialog({ access, onClose }: { access: InitialAccess; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [visible, setVisible] = useState(false);
   useEffect(() => {
     ref.current?.showModal();
     return () => ref.current?.close();
@@ -1159,33 +1175,15 @@ function InitialAccessDialog({ access, onClose }: { access: InitialAccess; onClo
       <section className="ws-modal">
         <h2 id="rh-initial-title">Acesso do funcionário criado</h2>
         <p>
-          Compartilhe estes dados com o funcionário por um canal privado. A senha aparece somente
-          agora e deverá ser trocada no primeiro acesso.
+          A conta foi criada com o e-mail e a senha inicial informados no cadastro. Compartilhe a
+          senha por um canal privado; o funcionário deverá trocá-la no primeiro acesso.
         </p>
         <label>
           Login (e-mail)
           <input readOnly value={access.email} onFocus={(event) => event.currentTarget.select()} />
         </label>
-        <label>
-          Senha inicial
-          <input
-            readOnly
-            autoComplete="off"
-            type={visible ? 'text' : 'password'}
-            value={access.senha}
-            onFocus={(event) => event.currentTarget.select()}
-          />
-        </label>
-        <button
-          className="ws-secondary"
-          aria-label={visible ? 'Ocultar senha inicial' : 'Visualizar senha inicial'}
-          onClick={() => setVisible((value) => !value)}
-        >
-          {visible ? <EyeOff size={18} /> : <Eye size={18} />}{' '}
-          {visible ? 'Ocultar senha' : 'Visualizar senha'}
-        </button>
         <p>
-          Perfil inicial: Colaborador. Permissões de gestão são concedidas separadamente pelo
+          Perfil inicial: {access.perfil}. Permissões de gestão são concedidas separadamente pelo
           administrador.
         </p>
         <footer>
