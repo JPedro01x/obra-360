@@ -467,6 +467,18 @@ function RhModal({
                     <RhSelect lookup={hrOptionsApi}
                       field={field}
                       value={values[field.name]}
+                      onCreateOption={field.source === 'cargos' ? async (nome, departamentoId) => {
+                        const created = await api<Option>('/estrutura', {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            tipo: 'CARGO',
+                            nome,
+                            departamentoId: Number(departamentoId),
+                            ativo: true,
+                          }),
+                        });
+                        return created;
+                      } : undefined}
                       context={
                         field.source === 'cargos'
                           ? {

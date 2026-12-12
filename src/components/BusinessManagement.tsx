@@ -264,8 +264,9 @@ export function BusinessManagement({
         <>
           <h2>Dados financeiros lançados</h2>
           <p className="ws-help">
-            Valores do orçamento aprovado, contas e baixas cadastradas no financeiro. Campos zerados
-            indicam que ainda não há lançamentos desse tipo para esta obra.
+            Valores do orçamento aprovado, contas e baixas cadastradas no financeiro. “Sem
+            lançamentos” indica que ainda não há registros desse tipo para esta obra; os valores
+            operacionais abaixo vêm de cadastros persistidos e não são tratados como pagamentos.
           </p>
           <section className="ws-detail-metrics" aria-label="Dados financeiros lançados">
             {[
@@ -282,7 +283,13 @@ export function BusinessManagement({
             ].map(([key, label]) => (
               <article key={key}>
                 <h3>{label}</h3>
-                <strong>{money(summary[key])}</strong>
+                <strong>
+                  {summary[key] == null
+                    ? money(summary[key])
+                    : Number(summary[key]) === 0
+                      ? 'Sem lançamentos'
+                      : money(summary[key])}
+                </strong>
               </article>
             ))}
           </section>

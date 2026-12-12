@@ -106,8 +106,10 @@ public class RecursosHumanosController {
         String scope=resource.equals("equipes")?"1=1":"e.empresaId=:t";
         if(departamentoId!=null) {
             if(!resource.equals("cargos") || departamentoId<1)throw bad("Filtro de departamento inválido.");
-            var department=own(RhEstruturaEntity.class,departamentoId);
-            if(!"DEPARTAMENTO".equals(department.getTipo()))throw bad("Selecione um departamento.");
+            var departments=em.createQuery("select e from RhEstruturaEntity e where e.id=:id and e.empresaId=:t",RhEstruturaEntity.class)
+                .setParameter("id",departamentoId).setParameter("t",tenant()).setMaxResults(1).getResultList();
+            if(departments.isEmpty()||!"DEPARTAMENTO".equals(departments.get(0).getTipo())||!Boolean.TRUE.equals(departments.get(0).getAtivo()))
+                throw bad("O departamento selecionado não está ativo nesta empresa. Atualize a seleção antes de escolher a função.");
             extra+=" and e.departamentoId=:department";
         }
         if(projetoObraId!=null) {

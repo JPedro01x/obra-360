@@ -185,6 +185,19 @@
 .rh-select small {
   color: var(--danger-text);
 }
+.rh-select-create {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.rh-select-create input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rh-select-create button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .rh-table-scroll {
   overflow: auto;
   max-width: 100%;
