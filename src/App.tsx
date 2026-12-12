@@ -481,21 +481,6 @@ export function App() {
     addToast('warning', 'Elemento 3D Removido', `${target.name} foi removido do modelo.`);
   };
 
-  const handleImportFloorPlan = (presetName: string) => {
-    const generated: BuildingElement[] = [
-      { id: `${activeProject.id}-ELEM-001`, projectId: activeProject.id, name: 'Sapata & Radier de Concreto (Planta 2D)', category: 'Fundação', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 1, materialUsed: 'Concreto Fck 30MPa', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] },
-      { id: `${activeProject.id}-ELEM-002`, projectId: activeProject.id, name: 'Vigas Baldrame Impermeabilizadas', category: 'Fundação', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 2, materialUsed: 'Tinta Asfáltica', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] },
-      { id: `${activeProject.id}-ELEM-003`, projectId: activeProject.id, name: 'Pilares Estruturais Mapeados (2D)', category: 'Estrutura', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 3, materialUsed: 'Concreto Fck 30MPa', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] },
-      { id: `${activeProject.id}-ELEM-004`, projectId: activeProject.id, name: 'Laje Térreo Extraída da Planta', category: 'Estrutura', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 4, materialUsed: 'Laje Pré-Moldada H12', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] }
-    ];
-
-    setElements(generated);
-    try {
-      localStorage.setItem(`obra360_3d_elements_${activeProject.id}`, JSON.stringify(generated));
-    } catch {}
-    addToast('success', 'Modelo 3D Gerado por IA', `Planta "${presetName}" convertida com sucesso para o projeto "${activeProject.name}".`);
-  };
-
   const handleResetModel = (newElements: BuildingElement[], title: string = 'Modelo 3D Atualizado') => {
     setElements(newElements);
     try {
@@ -687,7 +672,6 @@ export function App() {
                       onUpdateElementPosition={handleUpdateElementPosition}
                       onAddElement={handleAddElement}
                       onDeleteElement={handleDeleteElement}
-                      onImportFloorPlan={handleImportFloorPlan}
                       onResetModel={handleResetModel}
                       onSendToast={addToast}
                     />

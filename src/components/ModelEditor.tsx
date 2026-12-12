@@ -149,6 +149,7 @@ export function ModelEditor({
   const [comparisonSource, setComparisonSource] = useState<ModelDraft | null>(null);
   const [reference, setReference] = useState<OpenPlanReference | null>(null);
   const [referenceChanged, setReferenceChanged] = useState(false);
+  const [autoImportKey, setAutoImportKey] = useState(0);
   const [referenceLoading, setReferenceLoading] = useState(false);
   const [referenceSource, setReferenceSource] = useState<{
     modelId: number;
@@ -511,7 +512,8 @@ export function ModelEditor({
     });
     setReferenceChanged(true);
     setCalibration(null);
-    setDrawWall(true);
+    setDrawWall(false);
+    setAutoImportKey((key) => key + 1);
     setFit((value) => value + 1);
   }
   function commit(next: ModelDraft) {
@@ -1563,6 +1565,7 @@ export function ModelEditor({
               reference={floorReference}
               floor={floor}
               scope={`${saved.id}:${saved.revisao}:${floor.id}`}
+              autoImportKey={autoImportKey}
               disabled={!writable || referenceLoading || !!calibration}
               onApply={(walls) => {
                 if (!draft) return false;
@@ -1574,7 +1577,7 @@ export function ModelEditor({
                   setView('split');
                   setFit((value) => value + 1);
                   setNotice(
-                    'Elementos adicionados como rascunho. Confira medidas e aberturas antes de salvar.',
+                    `A planta gerou ${walls.length} parede(s) visíveis em 3D como rascunho. Confira geometria, escala e aberturas antes de salvar a revisão.`,
                   );
                 }
                 return accepted;

@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BuildingElement, ConstructionOccurrence, Project, RoleId, ThemeMode } from '../types';
 import { INITIAL_OCCURRENCES, USER_ROLES, getDefaultElementsForProject } from '../data/mockData';
+import { renderPlanReference, type OpenPlanReference } from '../services/planReference';
+import { recognizeWalls } from '../services/wallRecognition';
 import { 
   Box, Eye, Layers, Calendar, CheckCircle2, Clock, 
   AlertCircle, Sparkles, Upload, FileText, ChevronRight, Check, X, Move, Plus, Trash2, Sliders, Lock, Search, Building2, MapPin, Play, Pause, RefreshCw, AlertTriangle, ShieldCheck, Camera, FolderPlus, FileUp 
@@ -17,7 +19,6 @@ interface BimViewer3DProps {
   onUpdateElementPosition: (id: string, pos: [number, number, number]) => void;
   onAddElement: (elem: Omit<BuildingElement, 'id' | 'lastUpdatedAt'>) => void;
   onDeleteElement: (id: string) => void;
-  onImportFloorPlan: (presetName: string) => void;
   onResetModel?: (newElements: BuildingElement[], title?: string) => void;
   onSendToast: (type: 'success' | 'info' | 'warning' | 'error', title: string, msg: string) => void;
 }
@@ -31,7 +32,6 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
   onUpdateElementPosition,
   onAddElement,
   onDeleteElement,
-  onImportFloorPlan,
   onResetModel,
   onSendToast
 }) => {
@@ -69,8 +69,11 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
   // Modals & Panels
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [isAiProcessing, setIsAiProcessing] = useState<boolean>(false);
-  const [aiStep, setAiStep] = useState<number>(0);
-  const [selectedPreset, setSelectedPreset] = useState<string>('Casa 3 Quartos (120m²)');
+  const [planReference, setPlanReference] = useState<OpenPlanReference | null>(null);
+  const [planDistanceMeters, setPlanDistanceMeters] = useState('5');
+  const [planCalibration, setPlanCalibration] = useState<{ x: number; z: number } | null>(null);
+  const [isPlanCalibrating, setIsPlanCalibrating] = useState(false);
+  const [planError, setPlanError] = useState('');
 
   // Model Manager Modal & IFC Parser State
   const [showModelManagerModal, setShowModelManagerModal] = useState<boolean>(false);
@@ -159,7 +162,8 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
     // Base 3D Geometry adapting to Active Project Type
     const projectType = activeProject?.type || 'Casas Residenciais';
 
-    if (elements.length > 0) {
+    const hasImportedPlanGeometry = elements.some((element) => !!element.geometry3d);
+    if (elements.length > 0 && !hasImportedPlanGeometry) {
       if (projectType === 'Galpões Logísticos') {
         // --- GEOMETRIA: GALPÃO LOGÍSTICO / ESTRUTURA METÁLICA ---
         // 1. Piso Industrial Amplo Nivelado a Laser
@@ -461,7 +465,21 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
 
     // Dynamic Elements added by user
     elements.forEach((elem) => {
-      if (elem.assignedWeek <= selectedWeek && elem.position && (elem.position[0] !== 0 || elem.position[1] !== 0 || elem.position[2] !== 0)) {
+      if (elem.geometry3d && elem.position) {
+        const geometry = new THREE.BoxGeometry(
+          elem.geometry3d.width,
+          elem.geometry3d.height,
+          elem.geometry3d.depth,
+        );
+        const material = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.82 });
+        const wall = new THREE.Mesh(geometry, material);
+        wall.position.set(elem.position[0], elem.position[1], elem.position[2]);
+        wall.rotation.y = elem.geometry3d.rotationY;
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        wall.userData = { id: elem.id, name: elem.name };
+        meshesGroup.add(wall);
+      } else if (elem.assignedWeek <= selectedWeek && elem.position && (elem.position[0] !== 0 || elem.position[1] !== 0 || elem.position[2] !== 0)) {
         const dynGeo = elem.category === 'Estrutura' 
           ? new THREE.BoxGeometry(0.6, 3.2, 0.6) 
           : new THREE.BoxGeometry(2.5, 3.0, 0.3);
@@ -476,6 +494,18 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
     });
 
     scene.add(meshesGroup);
+    if (hasImportedPlanGeometry) {
+      const bounds = new THREE.Box3().setFromObject(meshesGroup);
+      const size = bounds.getSize(new THREE.Vector3());
+      const center = bounds.getCenter(new THREE.Vector3());
+      const span = Math.max(size.x, size.y, size.z, 1);
+      const distance = span * 1.8;
+      controls.target.copy(center);
+      camera.position.set(center.x + distance * 0.75, center.y + distance * 0.65, center.z + distance);
+      camera.far = Math.max(1000, distance * 5);
+      camera.updateProjectionMatrix();
+      controls.update();
+    }
 
     // Raycaster Click Selection
     const raycaster = new THREE.Raycaster();
@@ -557,16 +587,121 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
   };
 
   // AI 2D -> 3D Generation Simulation Handler
-  const startAiGeneration = () => {
+  const handlePlanFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPlanError('');
+    setPlanCalibration(null);
+    setIsPlanCalibrating(false);
+    setPlanReference(null);
     setIsAiProcessing(true);
-    setAiStep(1);
-    setTimeout(() => setAiStep(2), 1000);
-    setTimeout(() => setAiStep(3), 2000);
-    setTimeout(() => {
+    try {
+      const rendered = await renderPlanReference(file, 1);
+      setPlanReference({
+        ...rendered.reference,
+        file,
+        page: 1,
+        pages: rendered.pages,
+        floorId: `${activeProject?.id || 'projeto'}-terreo`,
+        calibrated: false,
+      });
+      setPlanDistanceMeters('5');
+      setPlanError('');
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : 'Não foi possível abrir a planta.');
+    } finally {
       setIsAiProcessing(false);
+    }
+  };
+
+  const handlePlanCalibrationPoint = async (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!planReference || !isPlanCalibrating || isAiProcessing) return;
+    const meters = Number(planDistanceMeters);
+    if (!Number.isFinite(meters) || meters < 0.1 || meters > 1000) {
+      setPlanError('Informe uma distância real entre 0,1 m e 1.000 m.');
+      return;
+    }
+    const svg = event.currentTarget;
+    const transform = svg.getScreenCTM();
+    if (!transform) return;
+    const screenPoint = svg.createSVGPoint();
+    screenPoint.x = event.clientX;
+    screenPoint.y = event.clientY;
+    const point = screenPoint.matrixTransform(transform.inverse());
+    const current = { x: point.x, z: point.y };
+    setPlanError('');
+    if (!planCalibration) {
+      setPlanCalibration(current);
+      return;
+    }
+
+    const distance = Math.hypot(current.x - planCalibration.x, current.z - planCalibration.z);
+    const scale = meters / distance;
+    if (distance < 0.001 || Math.max(planReference.width, planReference.height) * scale > 2000) {
+      setPlanError('Marque dois pontos distintos que representem a distância informada.');
+      setPlanCalibration(null);
+      return;
+    }
+    const calibrated: OpenPlanReference = {
+      ...planReference,
+      calibrated: true,
+      width: planReference.width * scale,
+      height: planReference.height * scale,
+      x: planCalibration.x + (planReference.x - planCalibration.x) * scale,
+      z: planCalibration.z + (planReference.z - planCalibration.z) * scale,
+    };
+    setPlanReference(calibrated);
+    setPlanCalibration(null);
+    setIsPlanCalibrating(false);
+    setIsAiProcessing(true);
+    try {
+      const floor = { id: calibrated.floorId, nome: 'Térreo', cota: 0, altura: 3 };
+      const walls = await recognizeWalls(calibrated, floor);
+      if (!walls.length) {
+        throw new Error('Não identifiquei paredes com segurança. Tente uma planta nítida, com escala calibrada, ou use o traçado manual do modelador.');
+      }
+      const generated: BuildingElement[] = walls.map((wall, index) => ({
+        id: `${activeProject?.id || 'PRJ-NEW'}-PLANTA-${crypto.randomUUID()}`,
+        projectId: activeProject?.id,
+        name: `Parede ${String(index + 1).padStart(2, '0')} · ${planReference.file.name}`,
+        category: 'Alvenaria',
+        status: 'PLANEJADO',
+        progressPercent: 0,
+        assignedWeek: 1,
+        materialUsed: 'Material a definir',
+        lastUpdatedBy: USER_ROLES[currentRole].title,
+        lastUpdatedAt: 'Agora',
+        position: [wall.x, wall.base + wall.altura / 2, wall.z],
+        geometry3d: {
+          width: wall.largura,
+          height: wall.altura,
+          depth: wall.profundidade,
+          rotationY: (-wall.rotacao * Math.PI) / 180,
+        },
+      }));
+      if (onResetModel) onResetModel(generated, 'Planta 2D convertida em rascunho 3D');
+      else generated.forEach((element) => onAddElement({
+        projectId: element.projectId,
+        name: element.name,
+        category: element.category,
+        status: element.status,
+        progressPercent: element.progressPercent,
+        assignedWeek: element.assignedWeek,
+        materialUsed: element.materialUsed,
+        lastUpdatedBy: element.lastUpdatedBy,
+        position: element.position,
+        geometry3d: element.geometry3d,
+      }));
+      setSelectedWeek(8);
+      setViewMode('REAL');
       setShowAiModal(false);
-      onImportFloorPlan(selectedPreset);
-    }, 3000);
+      onSendToast('success', 'Modelo 3D gerado', `${generated.length} paredes foram extraídas da planta e renderizadas em 3D. Confira as medidas antes de usar o modelo.`);
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : 'Não foi possível converter a planta em 3D.');
+    } finally {
+      setIsAiProcessing(false);
+    }
   };
 
   const handleCreateOccurrence = (e: React.FormEvent) => {
@@ -1261,51 +1396,70 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
             <div className={`flex justify-between items-center border-b pb-3 ${isDark ? 'border-[#27272a]' : 'border-zinc-200'}`}>
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-orange-500" />
-                <h3 className={`font-bold text-base ${textTitle}`}>Importar Planta 2D & Gerar Modelo 3D</h3>
+                <h3 className={`font-bold text-base ${textTitle}`}>Importar planta 2D e gerar 3D</h3>
               </div>
-              <button onClick={() => setShowAiModal(false)} className={`font-bold ${textMuted} hover:${textTitle}`}>✕</button>
+              <button disabled={isAiProcessing} onClick={() => setShowAiModal(false)} className={`font-bold ${textMuted} hover:${textTitle} disabled:opacity-40`}>✕</button>
             </div>
 
             {isAiProcessing ? (
               <div className="py-8 text-center space-y-4">
                 <div className="w-12 h-12 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mx-auto" />
-                <h4 className={`font-bold text-sm ${textTitle}`}>
-                  {aiStep === 1 && '1/3 Analisando linhas e vetores da Planta 2D...'}
-                  {aiStep === 2 && '2/3 Mapeando paredes, portas e pilares com Visão Computacional...'}
-                  {aiStep === 3 && '3/3 Gerando geometria 3D BIM procedurar...'}
-                </h4>
+                <h4 className={`font-bold text-sm ${textTitle}`}>Analisando a planta e preparando a geometria 3D…</h4>
               </div>
             ) : (
               <div className="space-y-4 text-xs">
                 <div>
-                  <label className={`block mb-1.5 font-semibold ${textMuted}`}>Selecione um Projeto Preset de Planta 2D:</label>
-                  <select
-                    value={selectedPreset}
-                    onChange={(e) => setSelectedPreset(e.target.value)}
-                    className={`w-full p-2.5 rounded-xl border focus:outline-none font-semibold ${
-                      isDark ? 'bg-[#121214] text-white border-[#27272a]' : 'bg-zinc-50 text-zinc-900 border-zinc-300'
-                    }`}
-                  >
-                    <option value="Casa 3 Quartos (120m²)">Casa Residencial 3 Quartos com Suíte (120m²)</option>
-                    <option value="Sobrado Duplex (220m²)">Sobrado Duplex com Garagem (220m²)</option>
-                    <option value="Galpão Comercial (350m²)">Galpão Comercial / Estrutura Metálica (350m²)</option>
-                  </select>
+                  <label className={`block mb-1.5 font-semibold ${textMuted}`}>Arquivo de planta baixa (PDF, PNG, JPEG ou WebP; até 20 MB):</label>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                    onChange={handlePlanFile}
+                    className={`w-full p-2 rounded-xl border ${isDark ? 'bg-[#121214] border-[#27272a]' : 'bg-zinc-50 border-zinc-300'}`}
+                  />
                 </div>
-
-                <div className="pt-2 flex justify-end gap-2">
-                  <button
-                    onClick={() => setShowAiModal(false)}
-                    className={`px-4 py-2 rounded-xl font-bold ${
-                      isDark ? 'bg-[#27272a] hover:bg-[#3f3f46] text-zinc-300' : 'bg-zinc-200 hover:bg-zinc-300 text-zinc-800'
-                    }`}
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    onClick={startAiGeneration}
-                    className="px-4 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded-xl font-bold shadow-lg shadow-orange-600/30 flex items-center gap-1.5"
-                  >
-                    <Sparkles className="w-4 h-4" /> Processar & Gerar 3D
+                {planReference && (
+                  <>
+                    <p className={textMuted}>Planta carregada: {planReference.file.name}{planReference.pages > 1 ? ' · primeira página do PDF' : ''}. Informe uma medida conhecida para calibrar a escala.</p>
+                    <div className="flex items-end gap-2">
+                      <label className="flex-1">
+                        Distância real entre os pontos (metros)
+                        <input
+                          type="number"
+                          min="0.1"
+                          max="1000"
+                          step="any"
+                          value={planDistanceMeters}
+                          onChange={(e) => setPlanDistanceMeters(e.target.value)}
+                          className={`mt-1 w-full p-2.5 rounded-xl border ${isDark ? 'bg-[#121214] border-[#27272a]' : 'bg-zinc-50 border-zinc-300'}`}
+                        />
+                      </label>
+                      <button
+                        disabled={!Number.isFinite(Number(planDistanceMeters)) || Number(planDistanceMeters) < 0.1 || Number(planDistanceMeters) > 1000}
+                        onClick={() => { setPlanCalibration(null); setIsPlanCalibrating(true); setPlanError(''); }}
+                        className="px-3 py-2.5 bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white rounded-xl font-bold"
+                      >
+                        Marcar escala
+                      </button>
+                    </div>
+                    <p className={planError ? 'text-rose-500 font-semibold' : textMuted} role={planError ? 'alert' : 'status'}>
+                      {planError || (isPlanCalibrating ? planCalibration ? 'Agora clique no segundo extremo da medida cotada.' : 'Clique no primeiro extremo da medida cotada.' : 'A conversão detecta paredes. Aberturas, portas, janelas e símbolos precisam de revisão manual.')}
+                    </p>
+                    <svg
+                      viewBox={`${planReference.x} ${planReference.z} ${planReference.width} ${planReference.height}`}
+                      onClick={handlePlanCalibrationPoint}
+                      className={`w-full max-h-[55vh] rounded-xl border ${isPlanCalibrating ? 'cursor-crosshair' : 'cursor-default'} ${isDark ? 'border-[#3f3f46]' : 'border-zinc-300'}`}
+                      style={{ background: 'white', touchAction: 'manipulation' }}
+                      role="img"
+                      aria-label="Planta 2D; clique nos pontos de calibração quando solicitado"
+                    >
+                      <image href={planReference.url} x={planReference.x} y={planReference.z} width={planReference.width} height={planReference.height} />
+                      {planCalibration && <circle cx={planCalibration.x} cy={planCalibration.z} r={Math.max(planReference.width, planReference.height) * 0.012} fill="#f97316" stroke="white" strokeWidth="0.02" />}
+                    </svg>
+                  </>
+                )}
+                <div className="pt-1 flex justify-end">
+                  <button onClick={() => setShowAiModal(false)} className={`px-4 py-2 rounded-xl font-bold ${isDark ? 'bg-[#27272a] hover:bg-[#3f3f46] text-zinc-300' : 'bg-zinc-200 hover:bg-zinc-300 text-zinc-800'}`}>
+                    Fechar
                   </button>
                 </div>
               </div>
@@ -1407,17 +1561,17 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
                     </label>
                   </div>
 
-                  {/* Opção 3: Planta 2D via IA */}
+                  {/* Importação real de uma planta 2D */}
                   <div className={`p-4 rounded-2xl border space-y-3 transition flex flex-col justify-between ${
                     isDark ? 'bg-[#121214] border-[#27272a] hover:border-amber-500/50' : 'bg-zinc-50 border-zinc-200 hover:border-amber-400'
                   }`}>
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2 text-amber-500 font-bold">
                         <FileUp className="w-4 h-4" />
-                        <span>Gerar por IA (Planta 2D)</span>
+                        <span>Importar planta 2D e gerar 3D</span>
                       </div>
                       <p className={`text-[11px] leading-relaxed ${textMuted}`}>
-                        Converta plantas baixas em malhas 3D procedurais através de Visão Computacional.
+                        Envie PDF ou imagem, calibre uma medida e gere paredes 3D a partir dos traços detectados.
                       </p>
                     </div>
                     <button
@@ -1427,7 +1581,7 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
                       }}
                       className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl text-xs transition shadow-md shadow-amber-600/20"
                     >
-                      Abrir Parser de Plantas
+                      Importar planta 2D
                     </button>
                   </div>
 

@@ -7,12 +7,14 @@ export function WallRecognition({
   reference,
   floor,
   scope,
+  autoImportKey,
   disabled,
   onApply,
 }: {
   reference?: OpenPlanReference;
   floor: ModelFloor;
   scope: string;
+  autoImportKey: number;
   disabled: boolean;
   onApply: (walls: ModelElement[]) => boolean;
 }) {
@@ -36,7 +38,7 @@ export function WallRecognition({
       controller.current?.abort();
     };
   }, [reference, scope, floor.altura]);
-  async function detect() {
+  async function detect(autoApply = false) {
     if (!reference?.calibrated || busy || disabled) return;
     const token = ++generation.current;
     setBusy(true);
@@ -46,6 +48,12 @@ export function WallRecognition({
     try {
       const result = await recognizeWalls(reference, floor, controller.current.signal);
       if (token !== generation.current) return;
+      if (autoApply && result.length && onApply(result)) {
+        setWalls([]);
+        setSelected([]);
+        setChoices({});
+        return;
+      }
       setWalls(result);
       setSelected(result.map((r) => r.id));
       setChoices({});
@@ -59,16 +67,17 @@ export function WallRecognition({
       if (token === generation.current) setBusy(false);
     }
   }
+  useEffect(() => {
+    if (autoImportKey > 0 && reference?.calibrated && !disabled) void detect(true);
+  }, [autoImportKey]);
   return (
     <section className="model-reference-panel" aria-label="Reconhecimento assistido de paredes">
       <h3>Reconhecimento assistido</h3>
       <p className="ws-help">
-        Após calibrar a escala, o sistema sugere paredes a partir dos traços da imagem. Isso é uma
-        aproximação: confira e ajuste cada trecho sobre a planta antes de adicionar. As paredes
-        confirmadas são usadas nas vistas 2D e 3D com as mesmas posições e comprimentos; a vista 3D
-        aplica a altura do pavimento. Portas, janelas e outros símbolos não são convertidos com
-        precisão automaticamente. Fotografia inclinada ou planta complexa pode exigir traçado manual.
-        A imagem fica neste navegador.
+        Após calibrar a escala, o sistema detecta traços sólidos e cria paredes provisórias no
+        rascunho 3D. É uma aproximação: confira e ajuste cada trecho sobre a planta antes de salvar.
+        Portas, janelas e outros símbolos não são convertidos automaticamente; fotografia inclinada
+        ou planta complexa pode exigir traçado manual. A imagem fica neste navegador.
       </p>
       <button
         className="ws-secondary"
