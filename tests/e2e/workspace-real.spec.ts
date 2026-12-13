@@ -2163,6 +2163,59 @@ for (const variant of ['single', 'gap', 'paired-outlines'])
     await expect(page.getByText('Alterações não salvas', { exact: true })).toBeVisible();
   });
 
+test('recognized plan walls can replace the demo grid and its linked openings', async ({ page }) => {
+  const existingModel = {
+    ...modelFixture,
+    documento: {
+      schemaVersao: 2,
+      pavimentos: modelFixture.documento.pavimentos,
+      elementos: [
+        geometryWall('h0-0'),
+        geometryWall('abertura-0', { tipo: 'PORTA', paredeId: 'h0-0' }),
+      ],
+    },
+  };
+  await mockModelEditor(page, 'SUPER_ADMIN', existingModel);
+  await page.getByText('Usar planta PDF ou imagem como referência', { exact: true }).click();
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200;
+    canvas.height = 200;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, 200, 200);
+    context.fillStyle = '#555';
+    context.fillRect(20, 20, 160, 3);
+    context.fillRect(20, 27, 160, 3);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.getByLabel('Arquivo da planta', { exact: true }).setInputFiles({
+    name: 'planta-com-grade-existente.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(image, 'base64'),
+  });
+  const plan = page.getByRole('img', { name: 'Planta 2D editável em metros', exact: true });
+  await page.getByLabel('Distância real (m)', { exact: true }).fill('6');
+  await page.getByRole('button', { name: 'Calibrar escala', exact: true }).click();
+  await plan.scrollIntoViewIfNeeded();
+  const points = await plan.locator('image').evaluate((node) => {
+    const image = node as SVGImageElement,
+      bounds = image.getBBox();
+    return [0.25, 0.75].map((fraction) => {
+      const point = new DOMPoint(
+        bounds.x + bounds.width * fraction,
+        bounds.y + bounds.height / 2,
+      ).matrixTransform(image.getScreenCTM()!);
+      return { x: point.x, y: point.y };
+    });
+  });
+  for (const point of points) await page.mouse.click(point.x, point.y);
+  await expect(page.getByRole('button', { name: /Substituir paredes e aberturas existentes/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Substituir paredes e aberturas existentes' }).click();
+  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(1);
+  await expect(page.getByText(/substituiu as paredes e aberturas vinculadas/)).toBeVisible();
+});
+
 test('model draft survives reload and is cleared only after the official save', async ({
   page,
 }) => {

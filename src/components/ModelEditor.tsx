@@ -1566,10 +1566,30 @@ export function ModelEditor({
               floor={floor}
               scope={`${saved.id}:${saved.revisao}:${floor.id}`}
               autoImportKey={autoImportKey}
+              existingWallCount={draft.documento.elementos.filter(
+                (element) => element.pavimentoId === floor.id && element.tipo === 'PAREDE',
+              ).length}
               disabled={!writable || referenceLoading || !!calibration}
-              onApply={(walls) => {
+              onApply={(walls, replaceExisting = false) => {
                 if (!draft) return false;
                 const next = copyDraft(draft);
+                if (replaceExisting) {
+                  const existingWallIds = new Set(
+                    next.documento.elementos
+                      .filter(
+                        (element) =>
+                          element.pavimentoId === floor.id && element.tipo === 'PAREDE',
+                      )
+                      .map((wall) => wall.id),
+                  );
+                  next.documento.elementos = next.documento.elementos.filter(
+                    (element) =>
+                      !existingWallIds.has(element.id) &&
+                      !(element.pavimentoId === floor.id &&
+                        !!element.paredeId &&
+                        existingWallIds.has(element.paredeId)),
+                  );
+                }
                 next.documento.elementos.push(...walls);
                 const accepted = commit(next);
                 if (accepted) {
@@ -1577,7 +1597,9 @@ export function ModelEditor({
                   setView('split');
                   setFit((value) => value + 1);
                   setNotice(
-                    `A planta gerou ${walls.length} parede(s) visíveis em 3D como rascunho. Confira geometria, escala e aberturas antes de salvar a revisão.`,
+                    replaceExisting
+                      ? `A planta substituiu as paredes e aberturas vinculadas por ${walls.length} elemento(s) no rascunho 3D. Confira medidas e alinhamento antes de salvar.`
+                      : `A planta gerou ${walls.length} parede(s) visíveis em 3D como rascunho. Confira geometria, escala e aberturas antes de salvar a revisão.`,
                   );
                 }
                 return accepted;

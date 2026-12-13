@@ -8,6 +8,7 @@ export function WallRecognition({
   floor,
   scope,
   autoImportKey,
+  existingWallCount,
   disabled,
   onApply,
 }: {
@@ -15,8 +16,9 @@ export function WallRecognition({
   floor: ModelFloor;
   scope: string;
   autoImportKey: number;
+  existingWallCount: number;
   disabled: boolean;
-  onApply: (walls: ModelElement[]) => boolean;
+  onApply: (walls: ModelElement[], replaceExisting?: boolean) => boolean;
 }) {
   const [walls, setWalls] = useState<ModelElement[]>([]),
     [selected, setSelected] = useState<string[]>([]),
@@ -48,7 +50,7 @@ export function WallRecognition({
     try {
       const result = await recognizeWalls(reference, floor, controller.current.signal);
       if (token !== generation.current) return;
-      if (autoApply && result.length && onApply(result)) {
+      if (autoApply && existingWallCount === 0 && result.length && onApply(result)) {
         setWalls([]);
         setSelected([]);
         setChoices({});
@@ -93,7 +95,12 @@ export function WallRecognition({
       )}
       {walls.length > 0 && reference && (
         <>
-          <p>{walls.length} sugestões. Escolha as paredes que deseja adicionar ao rascunho.</p>
+          <p>
+            {walls.length} sugestões identificadas.
+            {existingWallCount > 0
+              ? ` O modelo já tem ${existingWallCount} paredes; revise a sobreposição com a planta e escolha como aplicar.`
+              : ' Confira o alinhamento com a planta antes de salvar.'}
+          </p>
           <svg
             role="img"
             aria-label="Prévia das paredes sugeridas"
@@ -191,6 +198,7 @@ export function WallRecognition({
                       walls.filter((w) => selected.includes(w.id)),
                       choices,
                     ),
+                    false,
                   )
                 ) {
                   setWalls([]);
@@ -202,8 +210,35 @@ export function WallRecognition({
               }
             }}
           >
-            Adicionar paredes selecionadas ao rascunho
+            Adicionar paredes selecionadas ao modelo
           </button>
+          {existingWallCount > 0 && (
+            <button
+              className="ws-primary"
+              disabled={disabled || busy || selected.length === 0}
+              onClick={() => {
+                try {
+                  if (
+                    onApply(
+                      applyOpeningSuggestions(
+                        walls.filter((w) => selected.includes(w.id)),
+                        choices,
+                      ),
+                      true,
+                    )
+                  ) {
+                    setWalls([]);
+                    setSelected([]);
+                    setChoices({});
+                  }
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
+            >
+              Substituir paredes e aberturas existentes
+            </button>
+          )}
           <button
             className="ws-secondary"
             onClick={() => {
