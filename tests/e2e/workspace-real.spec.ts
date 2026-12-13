@@ -1745,10 +1745,25 @@ test('project form saves through API and reports validation errors', async ({ pa
     await route.fulfill({ status: 201, json: { id: 1 } });
   });
   const materials: { id: number; nome: string; quantidade: number; unidade: string }[] = [];
+  const waivedSteps = new Set<string>();
   await page.route('**/projetos/1/configuracao', route => route.fulfill({ json: {
-    etapas: [{ etapa: 'materiais', status: 'PENDENTE', quantidade: materials.length }],
+    etapas: [
+      { etapa: 'responsaveis', status: 'CONCLUIDA', quantidade: 1 },
+      { etapa: 'equipe', status: 'CONCLUIDA', quantidade: 1 },
+      { etapa: 'materiais', status: materials.length ? 'CONCLUIDA' : waivedSteps.has('materiais') ? 'NAO_SE_APLICA' : 'PENDENTE', quantidade: materials.length, ...(waivedSteps.has('materiais') ? { motivoDispensa: 'Sem materiais' } : {}) },
+      { etapa: 'cronograma', status: 'PENDENTE', quantidade: 0 },
+      { etapa: 'planta2d', status: 'PENDENTE', quantidade: 0 },
+      { etapa: 'cliente', status: waivedSteps.has('cliente') ? 'NAO_SE_APLICA' : 'PENDENTE', quantidade: 0, ...(waivedSteps.has('cliente') ? { motivoDispensa: 'Sem portal' } : {}) },
+    ],
     materiais: materials, equipes: [], cronograma: [], modelos: [],
   } }));
+  await page.route('**/projetos/1/configuracao/*/dispensa', async route => {
+    const step = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON().justificativa.length).toBeGreaterThanOrEqual(5);
+    waivedSteps.add(step);
+    await route.fulfill({ json: { etapa: step, status: 'NAO_SE_APLICA' } });
+  });
   await page.route('**/projetos/1/configuracao/materiais', async route => {
     expect(route.request().method()).toBe('POST');
     const material = route.request().postDataJSON();
@@ -1796,6 +1811,29 @@ test('project form saves through API and reports validation errors', async ({ pa
   await page.getByLabel('Entrega prevista').fill(calendarDate(5));
   await page.getByRole('button', { name: 'Cadastrar empreendimento', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Complete os vínculos operacionais' })).toBeVisible();
+  const setupDialog = page.getByRole('dialog', { name: 'Complete os vínculos operacionais' });
+  const materialStep = setupDialog.locator('.ws-setup-step').filter({ hasText: 'Materiais' });
+  const clientStep = setupDialog.locator('.ws-setup-step').filter({ hasText: 'Cliente e acesso à unidade' });
+  await materialStep.getByRole('button', { name: 'Marcar como não aplicável' }).click();
+  await materialStep.getByLabel('Justificativa para Materiais').fill('Sem materiais');
+  await setupDialog.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await clientStep.getByRole('button', { name: 'Marcar como não aplicável' }).click();
+  await clientStep.getByLabel('Justificativa para Cliente e acesso à unidade').fill('Sem portal');
+  await setupDialog.evaluate(element => { element.scrollTop = 0; });
+  await expect(materialStep.getByLabel('Justificativa para Materiais')).toHaveValue('Sem materiais');
+  await expect(clientStep.getByLabel('Justificativa para Cliente e acesso à unidade')).toHaveValue('Sem portal');
+  await setupDialog.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await clientStep.getByRole('button', { name: 'Confirmar dispensa' }).click();
+  await expect(clientStep.getByText('Não se aplica · Sem portal')).toBeVisible();
+  await materialStep.getByRole('button', { name: 'Confirmar dispensa' }).click();
+  await expect(materialStep.getByText('Não se aplica · Sem materiais')).toBeVisible();
+  await setupDialog.getByLabel('Adicionar planta PDF ou imagem').setInputFiles({
+    name: 'planta.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('planta de teste'),
+  });
+  await expect(setupDialog.getByRole('button', { name: 'Concluir e preparar 3D' })).toBeDisabled();
+  await expect(setupDialog.getByText(/Ainda pendente: Prazo e cronograma/)).toBeVisible();
   await page.getByLabel('Material necessário').fill('Cimento');
   await page.getByLabel('Quantidade', { exact: true }).fill('400');
   await page.getByLabel('Unidade', { exact: true }).fill('saco');

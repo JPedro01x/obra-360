@@ -36,8 +36,8 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
   const [selectedTeam, setSelectedTeam] = useState('');
   const [reason, setReason] = useState('');
   const [savingAssignment, setSavingAssignment] = useState(false);
-  const [waiverStep, setWaiverStep] = useState<StepKey | null>(null);
-  const [waiverReason, setWaiverReason] = useState('');
+  const [openWaivers, setOpenWaivers] = useState<Partial<Record<StepKey, boolean>>>({});
+  const [waiverReasons, setWaiverReasons] = useState<Partial<Record<StepKey, string>>>({});
   const [savingWaiver, setSavingWaiver] = useState(false);
   const canManage = ['SUPER_ADMIN', 'GERENTE_OBRA', 'ENGENHEIRO', 'INCORPORADOR'].includes(role);
   const [openingModel, setOpeningModel] = useState(false);
@@ -88,17 +88,29 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
     finally { setSavingAssignment(false); }
   };
   const saveWaiver = async (step: StepKey) => {
-    if (waiverReason.trim().length < 5) return;
+    const justification = waiverReasons[step]?.trim() || '';
+    if (justification.length < 5) return;
     setSavingWaiver(true); setError('');
     try {
-      await setup.waive(projectId, step, waiverReason.trim());
-      setWaiverStep(null); setWaiverReason(''); await load(); onChanged();
+      await setup.waive(projectId, step, justification);
+      setSummary((current) => current ? {
+        ...current,
+        etapas: current.etapas.map((item) => item.etapa === step
+          ? { ...item, status: 'NAO_SE_APLICA', motivoDispensa: justification }
+          : item),
+      } : current);
+      setOpenWaivers((current) => ({ ...current, [step]: false }));
+      setWaiverReasons((current) => ({ ...current, [step]: '' }));
+      await load(); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setSavingWaiver(false); }
   };
   const statusText = (step: Step) => step.status === 'CONCLUIDA' ? `Concluída · ${step.quantidade} registro(s)` : step.status === 'NAO_SE_APLICA' ? `Não se aplica · ${step.motivoDispensa}` : 'Pendente';
   const mayOpenModule = (step: StepKey) => step === 'equipe' ? canManageTeam : step === 'materiais' ? canManageMaterials : step === 'cronograma' ? canManageSchedule : canManage;
-  const readyFor3D = !!plan && summary?.etapas.length === 6 && summary.etapas.every((step) => step.etapa === 'planta2d' || step.status !== 'PENDENTE');
+  const pendingRequiredSteps = summary?.etapas.filter(
+    (step) => step.etapa !== 'planta2d' && step.status === 'PENDENTE',
+  ) ?? [];
+  const readyFor3D = !!plan && summary?.etapas.length === 6 && pendingRequiredSteps.length === 0;
   const openModeler = async () => {
     if (!readyFor3D || !plan || openingModel) return;
     setOpeningModel(true); setError('');
@@ -174,12 +186,12 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
             </> : <span className="ws-help">Cadastre funcionários no RH; apenas nomes e IDs necessários à alocação são consultados.</span>}
           </div>}
           {step.status === 'PENDENTE' && waivableSteps.includes(step.etapa) && (step.etapa === 'cliente' ? role === 'SUPER_ADMIN' : canManage) && <div className="ws-setup-waiver">
-            {waiverStep === step.etapa ? <><label>Justificativa<input value={waiverReason} maxLength={300} onChange={(event) => setWaiverReason(event.target.value)} placeholder="Explique por que a etapa não se aplica" /></label><button className="ws-secondary" disabled={savingWaiver || waiverReason.trim().length < 5} onClick={() => void saveWaiver(step.etapa)}>{savingWaiver ? 'Salvando…' : 'Confirmar dispensa'}</button><button className="ws-secondary" onClick={() => { setWaiverStep(null); setWaiverReason(''); }}>Cancelar</button></> : <button className="ws-secondary" onClick={() => setWaiverStep(step.etapa)}>Marcar como não aplicável</button>}
+            {openWaivers[step.etapa] ? <><label>Justificativa para {labels[step.etapa]}<input value={waiverReasons[step.etapa] ?? ''} maxLength={300} onChange={(event) => setWaiverReasons((current) => ({ ...current, [step.etapa]: event.target.value }))} placeholder="Explique por que a etapa não se aplica" /></label><span className="ws-help">A etapa só será dispensada depois de confirmar esta justificativa. Ela permanece aberta mesmo ao abrir outra dispensa.</span><button type="button" className="ws-secondary" disabled={savingWaiver || (waiverReasons[step.etapa] ?? '').trim().length < 5} onClick={() => void saveWaiver(step.etapa)}>{savingWaiver ? 'Salvando…' : 'Confirmar dispensa'}</button><button type="button" className="ws-secondary" onClick={() => setOpenWaivers((current) => ({ ...current, [step.etapa]: false }))}>Cancelar</button></> : <button type="button" className="ws-secondary" onClick={() => setOpenWaivers((current) => ({ ...current, [step.etapa]: true }))}>Marcar como não aplicável</button>}
           </div>}
         </article>)}
         {!summary?.etapas?.length && !loading && <p>Não foi possível carregar as etapas desta obra.</p>}
       </div>}
-      <footer className="ws-setup-footer"><span>O estoque começa sem saldo; registre recebimentos no fluxo de movimentação.</span><div><button className="ws-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16}/> Atualizar</button><button className="ws-secondary" onClick={() => { onChanged(); onClose(); }}>Concluir depois</button>{plan && canEditModel && <button className="ws-primary" disabled={!readyFor3D || openingModel || loading} onClick={() => void openModeler()}>{openingModel ? 'Abrindo…' : 'Concluir e preparar 3D'}</button>}</div></footer>
+      <footer className="ws-setup-footer"><span>O estoque começa sem saldo; registre recebimentos no fluxo de movimentação.</span><div>{plan && canEditModel && !readyFor3D && <p className="ws-help" role="status">{!summary ? 'Aguardando o carregamento das etapas.' : pendingRequiredSteps.length ? `Para habilitar o 3D, conclua ou dispense as etapas permitidas. Ainda pendente: ${pendingRequiredSteps.map((step) => labels[step.etapa]).join(', ')}.` : 'Adicione uma planta 2D para preparar o modelo.'}</p>}<button type="button" className="ws-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16}/> Atualizar</button><button type="button" className="ws-secondary" onClick={() => { onChanged(); onClose(); }}>Concluir depois</button>{plan && canEditModel && <button type="button" className="ws-primary" disabled={!readyFor3D || openingModel || loading} onClick={() => void openModeler()}>{openingModel ? 'Abrindo…' : 'Concluir e preparar 3D'}</button>}</div></footer>
     </section>
   </div>;
 }
