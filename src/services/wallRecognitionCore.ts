@@ -7,7 +7,7 @@ export type WallRectangle = {
   profundidade: number;
   rotacao: number;
 };
-/** Conservative detector for solid strokes; all results require human review. */
+/** Detects solid strokes and paired outlines; all results require human review. */
 export function wallRectangles(
   pixels: Uint8ClampedArray,
   width: number,
@@ -49,12 +49,16 @@ export function wallRectangles(
       down = vertical ? width : height;
     const alongScale = (vertical ? reference.height : reference.width) / across;
     const thickScale = (vertical ? reference.width : reference.height) / down;
-    const minLength = Math.max(8, Math.ceil(0.8 / alongScale));
-    let active: { start: number; end: number; first: number; last: number }[] = [];
+    const minLength = Math.max(8, Math.ceil(0.4 / alongScale));
+    // Architectural plans commonly draw each wall as two parallel outlines with
+    // white space between them. Keep matching runs together across that gap so
+    // the measured band becomes a wall instead of two discarded hairlines.
+    const maxOutlineGap = Math.max(1, Math.ceil(0.6 / thickScale));
+    let active: { start: number; end: number; first: number; last: number; count: number }[] = [];
     const finish = (r: (typeof active)[number]) => {
       const thickness = (r.last - r.first + 1) * thickScale,
         length = (r.end - r.start) * alongScale;
-      if (thickness < 0.07 || thickness > 0.6 || length < 0.8 || length < thickness * 3) return;
+      if (thickness < 0.07 || thickness > 0.6 || length < 0.4 || length < thickness * 3) return;
       const along = ((r.start + r.end) / 2) * alongScale,
         cross = ((r.first + r.last + 1) / 2) * thickScale;
       found.push({
@@ -79,17 +83,25 @@ export function wallRectangles(
       const next: typeof active = [],
         used = new Set<number>();
       for (const run of runs) {
-        const index = active.findIndex(
-          (a, i) =>
-            !used.has(i) && Math.abs(a.start - run.start) <= 2 && Math.abs(a.end - run.end) <= 2,
-        );
+        let index = -1,
+          best = Infinity;
+        active.forEach((a, i) => {
+          if (used.has(i) || y - a.last > maxOutlineGap) return;
+          const mismatch = Math.abs(a.start - run.start) + Math.abs(a.end - run.end);
+          if (mismatch <= 4 && mismatch < best) {
+            index = i;
+            best = mismatch;
+          }
+        });
         if (index >= 0) {
           used.add(index);
-          next.push({ ...active[index], last: y });
-        } else next.push({ ...run, first: y, last: y });
+          next.push({ ...active[index], last: y, count: active[index].count + 1 });
+        } else next.push({ ...run, first: y, last: y, count: 1 });
       }
       active.forEach((r, i) => {
-        if (!used.has(i)) finish(r);
+        if (used.has(i)) return;
+        if (y - r.last <= maxOutlineGap) next.push(r);
+        else finish(r);
       });
       active = next;
     }
@@ -196,7 +208,7 @@ function diagonalWalls(
     const length = max - min + Math.abs(dx) * sx + Math.abs(dz) * sz;
     const thickness = hi - lo + Math.abs(dz) * sx + Math.abs(dx) * sz;
     if (
-      length < 0.8 ||
+      length < 0.4 ||
       thickness < 0.07 ||
       thickness > 0.6 ||
       length < thickness * 4 ||

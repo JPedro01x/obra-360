@@ -2111,7 +2111,7 @@ async function openModelFixture(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: /Modelo de teste/ }).click();
   await expect(page.getByLabel('Nome do modelo', { exact: true })).toHaveValue('Modelo de teste');
 }
-for (const variant of ['single', 'gap'])
+for (const variant of ['single', 'gap', 'paired-outlines'])
   test(`calibrated 2D references automatically create a 3D wall draft: ${variant}`, async ({
     page,
   }) => {
@@ -2125,7 +2125,10 @@ for (const variant of ['single', 'gap'])
       ctx.fillStyle = 'white';
       ctx.fillRect(0, 0, 200, 200);
       ctx.fillStyle = '#555';
-      if (variant === 'gap') {
+      if (variant === 'paired-outlines') {
+        ctx.fillRect(20, 20, 160, 3);
+        ctx.fillRect(20, 27, 160, 3);
+      } else if (variant === 'gap') {
         ctx.fillRect(20, 20, 65, 4);
         ctx.fillRect(105, 20, 75, 4);
       } else ctx.fillRect(20, 20, 160, 4);
