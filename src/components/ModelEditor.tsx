@@ -276,6 +276,10 @@ export function ModelEditor({
       .then((loaded) => {
         if (controller.signal.aborted) return;
         setReference(loaded);
+        const hasWalls = savedRef.current?.documento.elementos.some(
+          (element) => element.pavimentoId === loaded.floorId && element.tipo === 'PAREDE',
+        );
+        if (!hasWalls) setAutoImportKey((key) => key + 1);
         setFit((n) => n + 1);
       })
       .catch((failure: Error) => {
@@ -1539,6 +1543,7 @@ export function ModelEditor({
               onLoad={(image) => {
                 setReference(image);
                 setReferenceChanged(true);
+                setAutoImportKey((key) => key + 1);
                 setView('split');
                 setDrawWall(false);
                 setMeasure(false);

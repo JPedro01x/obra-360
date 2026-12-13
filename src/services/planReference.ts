@@ -6,6 +6,7 @@ export type PlanReference = {
   z: number;
   width: number;
   height: number;
+  calibrated?: boolean;
 };
 
 import type { SavedPlanReference } from '../domain/bim/savedPlanReference';

@@ -49,6 +49,7 @@ export function wallRectangles(
       down = vertical ? width : height;
     const alongScale = (vertical ? reference.height : reference.width) / across;
     const thickScale = (vertical ? reference.width : reference.height) / down;
+    const minimumThickness = reference.calibrated === false ? thickScale * 1.25 : 0.07;
     const minLength = Math.max(8, Math.ceil(0.4 / alongScale));
     // Architectural plans commonly draw each wall as two parallel outlines with
     // white space between them. Keep matching runs together across that gap so
@@ -58,7 +59,7 @@ export function wallRectangles(
     const finish = (r: (typeof active)[number]) => {
       const thickness = (r.last - r.first + 1) * thickScale,
         length = (r.end - r.start) * alongScale;
-      if (thickness < 0.07 || thickness > 0.6 || length < 0.4 || length < thickness * 3) return;
+      if (thickness < minimumThickness || thickness > 0.6 || length < 0.4 || length < thickness * 3) return;
       const along = ((r.start + r.end) / 2) * alongScale,
         cross = ((r.first + r.last + 1) / 2) * thickScale;
       found.push({
@@ -209,7 +210,7 @@ function diagonalWalls(
     const thickness = hi - lo + Math.abs(dz) * sx + Math.abs(dx) * sz;
     if (
       length < 0.4 ||
-      thickness < 0.07 ||
+      thickness < (reference.calibrated === false ? Math.min(sx, sz) * 1.25 : 0.07) ||
       thickness > 0.6 ||
       length < thickness * 4 ||
       (count * sx * sz) / (length * thickness) < 0.65

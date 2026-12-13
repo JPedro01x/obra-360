@@ -41,7 +41,7 @@ export function WallRecognition({
     };
   }, [reference, scope, floor.altura]);
   async function detect(autoApply = false) {
-    if (!reference?.calibrated || busy || disabled) return;
+    if (!reference || busy || disabled) return;
     const token = ++generation.current;
     setBusy(true);
     setError('');
@@ -70,20 +70,21 @@ export function WallRecognition({
     }
   }
   useEffect(() => {
-    if (autoImportKey > 0 && reference?.calibrated && !disabled) void detect(true);
-  }, [autoImportKey]);
+    if (autoImportKey > 0 && reference && !disabled) void detect(true);
+  }, [autoImportKey, reference, disabled]);
   return (
     <section className="model-reference-panel" aria-label="Reconhecimento assistido de paredes">
       <h3>Reconhecimento assistido</h3>
       <p className="ws-help">
-        Após calibrar a escala, o sistema detecta traços sólidos e cria paredes provisórias no
-        rascunho 3D. É uma aproximação: confira e ajuste cada trecho sobre a planta antes de salvar.
-        Portas, janelas e outros símbolos não são convertidos automaticamente; fotografia inclinada
-        ou planta complexa pode exigir traçado manual. A imagem fica neste navegador.
+        Ao importar a planta, o sistema detecta traços sólidos e cria paredes provisórias no rascunho
+        3D usando uma escala inicial estimada. Calibre uma distância conhecida para ajustar a escala
+        e gere novamente as sugestões antes de salvar. Confira e ajuste cada trecho: portas, janelas
+        e outros símbolos não são convertidos automaticamente; plantas complexas podem exigir
+        traçado manual. A imagem fica neste navegador.
       </p>
       <button
         className="ws-secondary"
-        disabled={disabled || busy || !reference?.calibrated}
+        disabled={disabled || busy || !reference}
         onClick={() => void detect()}
       >
         {busy ? 'Analisando referência…' : 'Sugerir paredes da planta'}

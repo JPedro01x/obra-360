@@ -60,9 +60,10 @@ export function ModelReference({
     <details className="model-plan-tools" open={initiallyOpen}>
       <summary>Usar planta PDF ou imagem como referência</summary>
       <p>
-        Use uma planta exportada do CAD em PDF ou imagem nítida. Calibre uma distância cotada; em
-        seguida, o modelador detecta os traços de paredes e cria um rascunho 3D usando a altura do
-        pavimento. Você também pode traçar paredes manualmente.
+        Use uma planta exportada do CAD em PDF ou imagem nítida. Ao importar, o modelador detecta
+        traços de paredes e cria automaticamente um rascunho 3D usando uma escala inicial estimada
+        e a altura do pavimento. Calibre uma distância cotada para corrigir a escala e gerar sugestões
+        precisas. Você também pode traçar paredes manualmente.
       </p>
       <p>
         Cada revisão pode guardar um arquivo, a página aberta e a escala. Salvar modelo registra
