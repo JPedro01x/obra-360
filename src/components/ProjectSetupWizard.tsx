@@ -107,12 +107,9 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
   };
   const statusText = (step: Step) => step.status === 'CONCLUIDA' ? `Concluída · ${step.quantidade} registro(s)` : step.status === 'NAO_SE_APLICA' ? `Não se aplica · ${step.motivoDispensa}` : 'Pendente';
   const mayOpenModule = (step: StepKey) => step === 'equipe' ? canManageTeam : step === 'materiais' ? canManageMaterials : step === 'cronograma' ? canManageSchedule : canManage;
-  const pendingRequiredSteps = summary?.etapas.filter(
-    (step) => step.etapa !== 'planta2d' && step.status === 'PENDENTE',
-  ) ?? [];
-  const readyFor3D = !!plan && summary?.etapas.length === 6 && pendingRequiredSteps.length === 0;
+  const canPrepare3D = !!plan;
   const openModeler = async () => {
-    if (!readyFor3D || !plan || openingModel) return;
+    if (!canPrepare3D || !plan || openingModel) return;
     setOpeningModel(true); setError('');
     try {
       const name = window.prompt('Nome do novo modelo', plan.name.replace(/\.[^.]+$/, '').slice(0, 100))?.trim();
@@ -170,7 +167,6 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
               event.currentTarget.value = '';
             }} /></label>
             {plan && <><p>{plan.name} · rascunho da planta</p><button type="button" className="ws-secondary" onClick={() => void onPlanChange(undefined).catch(() => setError('Não foi possível remover o rascunho salvo.'))}>Remover seleção</button></>}
-            {plan && !readyFor3D && <p className="ws-help">Falta concluir: {summary?.etapas.filter((item) => item.etapa !== 'planta2d' && item.status === 'PENDENTE').map((item) => labels[item.etapa]).join(', ')}.</p>}
             <p className="ws-help">Complete as demais etapas ou registre as dispensas aplicáveis. Depois, calibre a planta e confirme as paredes no modelador.</p>
           </div>}
           {step.etapa === 'planta2d' && !!summary?.modelos?.length && <ul className="ws-setup-saved">{summary.modelos.map((model) => <li key={model.id}>{model.nome}{canEditModel && <button className="ws-secondary" onClick={() => onOpenModeler(projectId, model.id)}>Editar planta</button>}</li>)}</ul>}
@@ -191,7 +187,7 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
         </article>)}
         {!summary?.etapas?.length && !loading && <p>Não foi possível carregar as etapas desta obra.</p>}
       </div>}
-      <footer className="ws-setup-footer"><span>O estoque começa sem saldo; registre recebimentos no fluxo de movimentação.</span><div>{plan && canEditModel && !readyFor3D && <p className="ws-help" role="status">{!summary ? 'Aguardando o carregamento das etapas.' : pendingRequiredSteps.length ? `Para habilitar o 3D, conclua ou dispense as etapas permitidas. Ainda pendente: ${pendingRequiredSteps.map((step) => labels[step.etapa]).join(', ')}.` : 'Adicione uma planta 2D para preparar o modelo.'}</p>}<button type="button" className="ws-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16}/> Atualizar</button><button type="button" className="ws-secondary" onClick={() => { onChanged(); onClose(); }}>Concluir depois</button>{plan && canEditModel && <button type="button" className="ws-primary" disabled={!readyFor3D || openingModel || loading} onClick={() => void openModeler()}>{openingModel ? 'Abrindo…' : 'Concluir e preparar 3D'}</button>}</div></footer>
+      <footer className="ws-setup-footer"><span>O estoque começa sem saldo; registre recebimentos no fluxo de movimentação.</span><div>{plan && canEditModel && <p className="ws-help" role="status">A planta pode ser preparada em 3D agora. As demais etapas podem ser concluídas depois.</p>}<button type="button" className="ws-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16}/> Atualizar</button><button type="button" className="ws-secondary" onClick={() => { onChanged(); onClose(); }}>Concluir depois</button>{plan && canEditModel && <button type="button" className="ws-primary" disabled={openingModel} onClick={() => void openModeler()}>{openingModel ? 'Abrindo…' : 'Concluir e preparar 3D'}</button>}</div></footer>
     </section>
   </div>;
 }
