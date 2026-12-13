@@ -51,6 +51,16 @@ public final class AcessoFuncionarioService {
                     throw new Falha(Codigo.INVALIDO, "Vincule uma conta interna ao funcionário.");
                 if (tx.vinculadoAOutroFuncionario(employeeId, existingId))
                     throw new Falha(Codigo.CONFLITO, "Esta conta já está vinculada a outro funcionário.");
+                String profile = requestedProfile == null || requestedProfile.isBlank() ? user.perfil() : requestedProfile;
+                if (!PERFIS_FUNCIONARIO.contains(profile))
+                    throw new Falha(Codigo.INVALIDO, "Perfil de acesso inválido para funcionário.");
+                if (!profile.equals(user.perfil())) {
+                    if (actor.equals(existingId))
+                        throw new Falha(Codigo.CONFLITO, "Outro super administrador deve alterar o perfil desta conta.");
+                    if (!"SUPER_ADMIN".equals(adminRole))
+                        throw new Falha(Codigo.PROIBIDO, "Somente o super administrador pode alterar o perfil de acesso.");
+                    user = tx.alterarPerfil(existingId, profile, actor);
+                }
                 return new Provision(user.id(), null);
             }
 

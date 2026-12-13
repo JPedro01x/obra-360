@@ -12,6 +12,7 @@ public interface AcessoFuncionarioPort {
         String perfilDoAutor(Long autorId);
         boolean emailOcupado(String email);
         Conta criarColaborador(Long empresaId, String nome, String email, String senhaInicial, String perfil, Long autorId);
+        Conta alterarPerfil(Long usuarioId, String perfil, Long autorId);
         void desativar(Long id, Long autorId);
     }
 

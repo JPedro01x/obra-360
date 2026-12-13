@@ -466,7 +466,7 @@ function RhModal({
               .filter(
                 (field) =>
                   !(field.name === 'departamentoId' && values.tipo === 'DEPARTAMENTO') &&
-                  !(field.name === 'perfilAcesso' && Boolean(values.usuarioId)),
+                  !(field.name === 'perfilAcesso' && editing),
               )
               .map((field) => (
                 <label key={field.name} className={field.type === 'textarea' ? 'rh-wide' : ''}>
@@ -516,6 +516,9 @@ function RhModal({
                           ...(field.name === 'cargoId' && option?.nome.toLocaleLowerCase('pt-BR').includes('engenh')
                             ? { perfilAcesso: 'ENGENHEIRO' }
                             : {}),
+                          ...(field.name === 'usuarioId'
+                            ? { perfilAcesso: value ? '' : 'COLABORADOR' }
+                            : {}),
                           ...(field.name === 'departamentoId' ? { cargoId: '' } : {}),
                           ...(field.name === 'projetoObraId' ? { equipeId: '' } : {}),
                         }))
@@ -526,6 +529,7 @@ function RhModal({
                     <select
                       name={field.name}
                       aria-label={field.label}
+                      required={!field.optional}
                       value={values[field.name]}
                       disabled={busy || (editing && field.readonly)}
                       onChange={(e) => setValues((v) => ({ ...v, [field.name]: e.target.value }))}

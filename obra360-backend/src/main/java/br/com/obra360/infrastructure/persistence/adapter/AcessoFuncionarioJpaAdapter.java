@@ -67,6 +67,17 @@ public class AcessoFuncionarioJpaAdapter implements AcessoFuncionarioPort {
         }
 
         @Override
+        public Conta alterarPerfil(Long usuarioId, String perfil, Long autorId) {
+            var user = em.find(UsuarioEntity.class, usuarioId, LockModeType.PESSIMISTIC_WRITE);
+            if (user == null) return null;
+            user.setPerfil(perfil);
+            user.setVersaoCredencial(user.getVersaoCredencial() + 1);
+            operations.audit("RH_ATUALIZAR_PERFIL_ACESSO", "usuario", user.getId(), autorId);
+            em.flush();
+            return dto(user);
+        }
+
+        @Override
         public void desativar(Long id, Long autorId) {
             var user = em.find(UsuarioEntity.class, id);
             user.setAtivo(false);
