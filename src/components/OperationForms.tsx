@@ -817,11 +817,13 @@ function Lookup({
   disabled,
   context,
   onValueChange,
+  onCreateUnit,
 }: {
   field: Field;
   disabled: boolean;
   context?: string;
   onValueChange: (name: string, value: string) => void;
+  onCreateUnit?: () => void;
 }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [query, setQuery] = useState('');
@@ -908,10 +910,14 @@ function Lookup({
         <small>Selecione primeiro o {field.contextLabel || 'registro relacionado'}.</small>
       )}
       {!waitingForContext && !loading && !error && !options.length && (
-        <small>
-          Nenhum cadastro encontrado. Cadastre o registro no módulo correspondente
-          {context ? ' para esta obra' : ''}.
-        </small>
+        <div className="ws-lookup-empty">
+          <small>
+            {field.name === 'unidadeImobiliariaId'
+              ? 'Nenhuma unidade foi cadastrada para esta obra. Cadastre uma unidade vinculada a ela para liberar o acesso do cliente.'
+              : `Nenhum cadastro encontrado. Cadastre o registro no módulo correspondente${context ? ' para esta obra' : ''}.`}
+          </small>
+          {onCreateUnit && <button type="button" className="ws-secondary" onClick={onCreateUnit}>Cadastrar unidade nesta obra</button>}
+        </div>
       )}
       {options.length === 100 && <small>Exibindo até 100 opções. Refine a busca pelo nome.</small>}
     </div>
@@ -922,10 +928,12 @@ export function OperationForm({
   definition,
   onClose,
   onSaved,
+  onCreateUnit,
 }: {
   definition: OperationDefinition;
   onClose: () => void;
   onSaved: (message: string, logout?: boolean) => void;
+  onCreateUnit?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [saving, setSaving] = useState(false);
@@ -1082,6 +1090,7 @@ export function OperationForm({
                 disabled={saving}
                 context={field.dependsOn ? lookupValues[field.dependsOn] : undefined}
                 onValueChange={changeLookup}
+                onCreateUnit={field.name === 'unidadeImobiliariaId' ? onCreateUnit : undefined}
               />
             ) : (
               <label key={field.name}>

@@ -1334,7 +1334,9 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
             setOperation({
               ...createOperations.acessos,
               title: entry ? 'Editar unidade do cliente' : 'Conceder acesso ao cliente desta obra',
-              warning: entry ? `Unidade atual: ${entry.unidade}. Selecione a nova unidade.` : undefined,
+              warning: entry
+                ? `Obra: ${data?.items.find((row) => Number(row.id) === setupProjectId)?.nome ?? `#${setupProjectId}`}. Unidade atual: ${entry.unidade}. Selecione a nova unidade.`
+                : `Obra vinculada: ${data?.items.find((row) => Number(row.id) === setupProjectId)?.nome ?? `#${setupProjectId}`}. Se nenhuma unidade aparecer, cadastre uma unidade nesta obra pelo botão abaixo.`,
               path: entry ? `/projetos/${setupProjectId}/configuracao/clientes/${entry.id}` : createOperations.acessos.path,
               method: entry ? 'PUT' : 'POST',
               hidden: { projetoObraId: setupProjectId },
@@ -1372,6 +1374,13 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
               setNotice(message);
             }
           }}
+          onCreateUnit={setupProjectId !== null && active === 'projetos' && operation.path === '/acessos'
+            ? () => setOperation({
+                ...createOperations.unidades,
+                hidden: { projetoObraId: setupProjectId },
+                fields: createOperations.unidades.fields.filter((field) => field.name !== 'projetoObraId'),
+              })
+            : undefined}
         />
       )}
       {evidenceId && (
