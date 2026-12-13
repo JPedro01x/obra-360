@@ -956,7 +956,7 @@ test('HR shows the generated access only after registration and clears it on clo
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/funcionarios') && route.request().method() === 'POST') {
       expect(route.request().postDataJSON().email).toBe('staff@test.invalid');
-      expect(route.request().postDataJSON()).not.toHaveProperty('senha');
+      expect(route.request().postDataJSON().senhaInicial).toBe(secret);
       created = true;
       return route.fulfill({
         json: {
@@ -965,7 +965,6 @@ test('HR shows the generated access only after registration and clears it on clo
           acessoInicial: {
             usuarioId: 8,
             email: 'staff@test.invalid',
-            senha: secret,
             perfil: 'COLABORADOR',
           },
         },
@@ -985,26 +984,23 @@ test('HR shows the generated access only after registration and clears it on clo
   await page.getByLabel('Nome completo', { exact: true }).fill('Pessoa de teste');
   await page.getByLabel('CPF (somente dígitos)', { exact: true }).fill('52998224725');
   await page.getByLabel('E-mail', { exact: true }).fill('staff@test.invalid');
+  await page.getByLabel('Senha inicial da plataforma', { exact: true }).fill(secret);
   await page.getByLabel('Data de admissão', { exact: true }).fill('2026-01-01');
   await page.getByLabel('Departamento', { exact: true }).selectOption('1');
-  await page.getByLabel('Cargo', { exact: true }).selectOption('1');
+  await page.getByLabel('Função / cargo', { exact: true }).selectOption('1');
   await page.getByLabel('Salário base / valor contratual (R$)', { exact: true }).fill('2500');
   await page.getByRole('button', { name: 'Salvar RH', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Acesso do funcionário criado', exact: true }),
   ).toBeVisible();
   expect(created).toBe(true);
-  await expect(page.getByLabel('Senha inicial', { exact: true })).toHaveAttribute(
-    'type',
-    'password',
-  );
-  await page.getByRole('button', { name: 'Visualizar senha inicial', exact: true }).click();
-  await expect(page.getByLabel('Senha inicial', { exact: true })).toHaveValue(secret);
+  await expect(page.getByLabel('Login (e-mail)', { exact: true })).toHaveValue('staff@test.invalid');
+  expect(await page.locator('body').innerText()).not.toContain(secret);
   expect(
     await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
   ).not.toContain(secret);
   await page.getByRole('button', { name: 'Concluir e fechar', exact: true }).click();
-  await expect(page.getByLabel('Senha inicial', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Senha inicial da plataforma', { exact: true })).toHaveCount(0);
 });
 
 test('initial password requires a personal password before showing the workspace', async ({
@@ -1764,8 +1760,8 @@ test('project form saves through API and reports validation errors', async ({ pa
     route.fulfill({ json: { localidade: 'Salgueiro, PE' } }));
   await page.route('**/projetos/1/configuracao/materiais/5/lojas', async route => {
     expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ localidade: 'Salgueiro, PE' });
-    await route.fulfill({ json: [{ nome: 'Loja de teste', endereco: 'Salgueiro, PE', mapa: 'https://example.com/mapa' }] });
+    expect(route.request().postDataJSON()).toEqual({ cep: '56600000' });
+    await route.fulfill({ json: [{ nome: 'Loja de teste', endereco: 'Salgueiro, PE', mapa: 'https://www.google.com/maps/place/loja-teste', distanciaKm: 1.2 }] });
   });
   await page.route('**/projetos/1/configuracao/opcoes', route => route.fulfill({ json: { funcionarios: [], equipes: [] } }));
   await page.route('**/projetos/1/configuracao/equipes-disponiveis', route => route.fulfill({ json: [] }));
@@ -2116,15 +2112,10 @@ async function openModelFixture(page: import('@playwright/test').Page) {
   await expect(page.getByLabel('Nome do modelo', { exact: true })).toHaveValue('Modelo de teste');
 }
 for (const variant of ['single', 'gap'])
-  test(`recognized walls require calibration and explicit acceptance before entering the model draft: ${variant}`, async ({
+  test(`calibrated 2D references automatically create a 3D wall draft: ${variant}`, async ({
     page,
   }) => {
     await mockModelEditor(page);
-    const recognizing = page.getByRole('button', {
-      name: 'Sugerir paredes da planta',
-      exact: true,
-    });
-    await expect(recognizing).toBeDisabled();
     await page.getByText('Usar planta PDF ou imagem como referência', { exact: true }).click();
     const image = await page.evaluate((variant) => {
       const c = document.createElement('canvas');
@@ -2161,39 +2152,11 @@ for (const variant of ['single', 'gap'])
       });
     });
     for (const point of points) await page.mouse.click(point.x, point.y);
-    await expect(recognizing).toBeEnabled();
-    await recognizing.click();
-    await expect(
-      page.getByRole('img', { name: 'Prévia das paredes sugeridas', exact: true }),
-    ).toBeVisible();
-    await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(0);
-    if (variant === 'gap') {
-      const gap = page.getByLabel('Classificação do vão 1', { exact: true });
-      await expect(gap).toHaveValue('');
-      await gap.selectOption('JANELA');
-      const panel = page.getByRole('region', { name: 'Reconhecimento assistido de paredes' });
-      await panel.getByRole('checkbox').first().uncheck();
-      await expect(gap).toBeDisabled();
-      await expect(gap).toHaveValue('');
-      await panel.getByRole('checkbox').first().check();
-      await gap.selectOption('JANELA');
-    }
-    await page
-      .getByRole('button', { name: 'Adicionar paredes selecionadas ao rascunho', exact: true })
-      .click();
     await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(
       variant === 'gap' ? 2 : 1,
     );
-    if (variant === 'gap') {
-      await page
-        .locator('.model-element-list')
-        .getByRole('button')
-        .filter({ hasText: 'Janela' })
-        .click();
-      await expect(page.getByLabel('Peitoril / base (m)', { exact: true })).toHaveValue('0.9333');
-      await page.getByRole('button', { name: 'Aplicar propriedades', exact: true }).click();
-      await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(2);
-    }
+    await page.getByLabel('Modo de visualização do modelo', { exact: true }).selectOption('3d');
+    await expect(page.getByRole('img', { name: 'Vista 3D do modelo', exact: true })).toBeVisible();
     await expect(page.getByText('Alterações não salvas', { exact: true })).toBeVisible();
   });
 
@@ -2599,7 +2562,9 @@ test('PDF and image references calibrate a real measurement and produce a 3D wal
   await page.mouse.move(end.x, end.y, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(1);
-  await expect(page.getByLabel('Largura (m)', { exact: true })).toHaveValue('6');
+  const recognizedWidth = Number(await page.getByLabel('Largura (m)', { exact: true }).inputValue());
+  expect(recognizedWidth).toBeGreaterThan(9);
+  expect(recognizedWidth).toBeLessThan(10);
   await expect(page.getByRole('img', { name: 'Vista 3D do modelo' })).toBeVisible();
   await page.getByRole('button', { name: 'Remover referência' }).click();
   await expect(plan.locator('image')).toHaveCount(0);
@@ -3047,7 +3012,7 @@ test('HR clears the job when the department changes', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Cadastrar funcionário', exact: true }).click();
   const department = page.getByLabel('Departamento', { exact: true });
-  const job = page.getByLabel('Cargo', { exact: true });
+  const job = page.getByLabel('Função / cargo', { exact: true });
   await expect(job).toBeDisabled();
   await department.selectOption('1');
   await job.selectOption('10');

@@ -412,7 +412,7 @@ class WorkspaceSecurityIntegrationTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(job));
         var foreign=user(outsider.getEmpresaId(),"foreignhr-filter@test.invalid","RH");
         mvc.perform(get("/api/v1/workspace/rh/opcoes/cargos").param("departamentoId",first.toString()).header("Authorization",token(foreign)))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isBadRequest());
         var flow=workflow();
         mvc.perform(get("/api/v1/workspace/rh/opcoes/equipes").param("projetoObraId",flow.get("project").toString()).header("Authorization",token(admin)))
             .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(flow.get("team")));
@@ -560,14 +560,15 @@ class WorkspaceSecurityIntegrationTest {
         Long id=create("/compras",Map.of("itemEstoqueId",ids.get("item"),"quantidade",10,"justificativa","Reposição para concluir os serviços")).get("id").asLong();
         Long quote=create("/compras/"+id+"/propostas",Map.of("fornecedorB2bId",supplier,"valorProposta",65,"prazoEntregaDias",3)).get("id").asLong();
         mvc.perform(get("/api/v1/workspace/opcoes/propostas-"+id).header("Authorization",token(admin))).andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(quote));
-        purchaseAction(id,"pedido",Map.of(),admin).andExpect(status().isConflict());
+        var invoice=Map.of("vencimento",LocalDate.now().plusDays(14).toString());
+        purchaseAction(id,"pedido",invoice,admin).andExpect(status().isConflict());
         purchaseAction(id,"selecionar",Map.of("cotacaoId",quote),admin).andExpect(status().isOk());
         purchaseAction(id,"aprovar",Map.of("alcada","GESTAO"),financial).andExpect(status().isForbidden());
         purchaseAction(id,"aprovar",Map.of("alcada","GESTAO"),admin).andExpect(status().isOk());
         purchaseAction(id,"aprovar",Map.of("alcada","FINANCEIRO"),admin).andExpect(status().isConflict());
         purchaseAction(id,"receber",Map.of(),warehouse).andExpect(status().isConflict());
         purchaseAction(id,"aprovar",Map.of("alcada","FINANCEIRO"),financial).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APROVADO"));
-        purchaseAction(id,"pedido",Map.of(),admin).andExpect(status().isOk()).andExpect(jsonPath("$.numeroPedido").isNotEmpty());
+        purchaseAction(id,"pedido",invoice,admin).andExpect(status().isOk()).andExpect(jsonPath("$.numeroPedido").isNotEmpty());
         purchaseAction(id,"receber",Map.of(),financial).andExpect(status().isForbidden());
         purchaseAction(id,"receber",Map.of(),warehouse).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RECEBIDO"));
         purchaseAction(id,"receber",Map.of(),warehouse).andExpect(status().isOk());
@@ -690,6 +691,14 @@ class WorkspaceSecurityIntegrationTest {
             "unidadeImobiliariaId", firstUnit)).get("id").asLong();
         create("/acessos", Map.of("usuarioId", customer.getId(), "projetoObraId", secondProject,
             "unidadeImobiliariaId", secondUnit));
+        mvc.perform(get("/api/v1/workspace/registros/acessos").header("Authorization", adminAuth))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+            .andExpect(jsonPath("$.items[0].id").exists())
+            .andExpect(jsonPath("$.items[0].usuarioNome").value(customer.getNome()))
+            .andExpect(jsonPath("$.items[0].projetoNome").value("Segunda obra do cliente"));
+        var foreignAdmin = user(outsider.getEmpresaId(), "foreign-access-admin@test.invalid", "SUPER_ADMIN");
+        mvc.perform(get("/api/v1/workspace/registros/acessos").header("Authorization", token(foreignAdmin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         String internal = "/api/v1/workspace/modelador/modelos/";
         String firstPortal = "/api/v1/portal/unidades/" + firstUnit + "/plantas";
         String secondPortal = "/api/v1/portal/unidades/" + secondUnit + "/plantas";
@@ -1156,7 +1165,12 @@ class WorkspaceSecurityIntegrationTest {
         return json.readTree(mvc.perform(post("/api/v1/workspace/rh/"+resource).header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
     private Map<String,Object> hrEmployeeBody(Long department,Long job) {
-        return new java.util.HashMap<>(Map.of("matricula","RH-001","nome","Pessoa de teste","cpf","52998224725","email","pessoa.rh@test.invalid","admissao",LocalDate.now().minusYears(1).toString(),"vinculo","CLT","departamentoId",department,"cargoId",job,"salarioBase",3000,"jornadaSemanalMinutos",2640));
+        var body=new java.util.HashMap<String,Object>();
+        body.put("matricula","RH-001");body.put("nome","Pessoa de teste");body.put("cpf","52998224725");
+        body.put("email","pessoa.rh@test.invalid");body.put("senhaInicial","SenhaInicialRH@12345");
+        body.put("admissao",LocalDate.now().minusYears(1).toString());body.put("vinculo","CLT");
+        body.put("departamentoId",department);body.put("cargoId",job);body.put("salarioBase",3000);
+        body.put("jornadaSemanalMinutos",2640);return body;
     }
     private Long hrEmployee() throws Exception {
         Long dep=rh("estrutura",Map.of("tipo","DEPARTAMENTO","nome","Departamento teste","ativo",true)).get("id").asLong();
@@ -1167,7 +1181,8 @@ class WorkspaceSecurityIntegrationTest {
         Long dep=rh("estrutura",Map.of("tipo","DEPARTAMENTO","nome","Operação","ativo",true)).get("id").asLong();
         Long job=rh("estrutura",Map.of("tipo","CARGO","nome","Pedreiro","departamentoId",dep,"ativo",true)).get("id").asLong();
         var body=hrEmployeeBody(dep,job);var response=rh("funcionarios",body);
-        String initial=response.get("acessoInicial").get("senha").asText();Long userId=response.get("usuarioId").asLong();
+        String initial=(String)body.get("senhaInicial");Long userId=response.get("usuarioId").asLong();
+        org.junit.jupiter.api.Assertions.assertFalse(response.get("acessoInicial").has("senha"));
         var user=em.find(UsuarioEntity.class,userId);String hash=user.getSenhaHash();
         org.junit.jupiter.api.Assertions.assertTrue(encoder.matches(initial,hash));
         org.junit.jupiter.api.Assertions.assertNotEquals(initial,hash);

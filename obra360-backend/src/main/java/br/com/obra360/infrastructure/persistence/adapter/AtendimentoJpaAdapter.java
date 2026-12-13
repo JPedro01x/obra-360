@@ -1,8 +1,8 @@
 package br.com.obra360.infrastructure.persistence.adapter;
 
 import br.com.obra360.application.port.out.AtendimentoPort;
+import br.com.obra360.application.exception.AtendimentoException;
 import br.com.obra360.application.service.OperacaoService;
-import br.com.obra360.application.usecase.GerenciarAtendimento;
 import br.com.obra360.domain.entity.SolicitacaoAtendimentoEntity;
 import br.com.obra360.domain.entity.UsuarioEntity;
 import jakarta.persistence.EntityManager;
@@ -51,7 +51,7 @@ public class AtendimentoJpaAdapter implements AtendimentoPort {
         if (usuario == null || !empresaId.equals(usuario.getEmpresaId())) throw notFound();
         long pendentes = em.createQuery("select count(s) from SolicitacaoAtendimentoEntity s where s.empresaId=:empresa and s.usuarioId=:usuario and s.status<>'CONCLUIDO'", Long.class)
             .setParameter("empresa", empresaId).setParameter("usuario", usuarioId).getSingleResult();
-        if (pendentes >= 20) throw new GerenciarAtendimento.Falha(GerenciarAtendimento.Codigo.CONFLITO,
+        if (pendentes >= 20) throw new AtendimentoException(AtendimentoException.Codigo.CONFLITO,
             "Você já possui 20 solicitações pendentes.");
         var row = new SolicitacaoAtendimentoEntity();
         row.setEmpresaId(empresaId); row.setUsuarioId(usuarioId); row.setCategoria(categoria);
@@ -65,7 +65,7 @@ public class AtendimentoJpaAdapter implements AtendimentoPort {
     public Solicitacao responder(Long empresaId, Long id, Long autorId, long versao, String status, String resposta) {
         var row = em.find(SolicitacaoAtendimentoEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
         if (row == null || !empresaId.equals(row.getEmpresaId())) throw notFound();
-        if (row.getVersao() != versao) throw new GerenciarAtendimento.Falha(GerenciarAtendimento.Codigo.CONFLITO,
+        if (row.getVersao() != versao) throw new AtendimentoException(AtendimentoException.Codigo.CONFLITO,
             "Solicitação alterada. Atualize antes de responder.");
         row.setStatus(status); row.setResposta(resposta); row.setAtualizadoEm(OffsetDateTime.now());
         operation.audit("RESPONDER_ATENDIMENTO", "solicitacao_atendimento", row.getId(), autorId);
@@ -77,7 +77,7 @@ public class AtendimentoJpaAdapter implements AtendimentoPort {
             row.getDescricao(), row.getStatus(), row.getResposta(), row.getCriadoEm(), row.getAtualizadoEm(), row.getVersao());
     }
 
-    private static GerenciarAtendimento.Falha notFound() {
-        return new GerenciarAtendimento.Falha(GerenciarAtendimento.Codigo.NAO_ENCONTRADO, "Solicitação não encontrada nesta empresa.");
+    private static AtendimentoException notFound() {
+        return new AtendimentoException(AtendimentoException.Codigo.NAO_ENCONTRADO, "Solicitação não encontrada nesta empresa.");
     }
 }

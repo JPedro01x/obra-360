@@ -27,6 +27,17 @@ class MedicaoFisicaArchitectureBoundaryTest {
         }
     }
 
+    @Test void httpControllerDelegatesAllMeasurementOperationsToTheApplication() throws Exception {
+        Path root = Path.of("src/main/java/br/com/obra360");
+        String controller = Files.readString(root.resolve("infrastructure/web/controller/MedicaoFisicaController.java"));
+        assertTrue(controller.contains("GerenciarMedicoesFisicas"));
+        assertFalse(controller.contains("EntityManager"));
+        assertFalse(controller.contains("createQuery"));
+        assertFalse(controller.contains("MedicaoFisicaEntity"));
+        assertTrue(Files.readString(root.resolve("infrastructure/persistence/MedicaoFisicaJpaAdapter.java"))
+                .contains("implements GerenciarMedicoesFisicasPort"));
+    }
+
     private void assertIndependent(Path file) throws Exception {
         String source = Files.readString(file);
         for (String dependency : new String[]{"br.com.obra360.infrastructure", "br.com.obra360.domain.entity",

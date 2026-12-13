@@ -3,32 +3,29 @@ package br.com.obra360.infrastructure.web.controller;
 import br.com.obra360.application.port.out.CronogramaPort.Dados;
 import br.com.obra360.application.port.out.CronogramaPort.Etapa;
 import br.com.obra360.application.usecase.GerenciarCronograma;
+import br.com.obra360.application.port.out.GestaoComplementarPort;
+import br.com.obra360.application.usecase.GerenciarUnidadesECotacoes;
 
-import br.com.obra360.application.service.OperacaoService;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
-import jakarta.persistence.EntityManager;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
-@RestController @RequestMapping("/api/v1/workspace") @RequiredArgsConstructor @Transactional
+@RestController @RequestMapping("/api/v1/workspace") @RequiredArgsConstructor
 @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO')")
 public class GestaoComplementarController {
-    private final EntityManager em;
-    private final OperacaoService operation;
     private final br.com.obra360.application.service.QualidadeService qualityService;
     private final br.com.obra360.application.service.GarantiaWorkflowService warrantyService;
-    private void audit(String action,String entity,Long id,Authentication a) { operation.audit(action,entity,id,Long.valueOf(a.getName())); }
     private final GerenciarCronograma cronograma;
+    private final GerenciarUnidadesECotacoes gestao;
 
     @PostMapping("/cronograma")
     @ResponseStatus(HttpStatus.CREATED)
@@ -63,29 +60,21 @@ public class GestaoComplementarController {
     }
     @PostMapping("/unidades") @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','INCORPORADOR')")
-    public UnidadeImobiliariaEntity unit(@Valid @RequestBody UnitRequest r,Authentication a) {
-        operation.project(r.projetoObraId());
-        var e=UnidadeImobiliariaEntity.builder().projetoObraId(r.projetoObraId()).codigoUnidade(r.codigoUnidade().trim())
-            .areaPrivativaM2(r.areaPrivativaM2()).valorTabela(r.valorTabela()).statusVenda("DISPONIVEL").build();
-        em.persist(e);audit("CRIAR_UNIDADE","unidade_imobiliaria",e.getId(),a);return e;
+    public GestaoComplementarPort.Unidade unit(@Valid @RequestBody UnitRequest r,Authentication a) {
+        return gestao.criarUnidade(TenantContext.getCurrentTenant(), r.projetoObraId(), r.codigoUnidade(),
+                r.areaPrivativaM2(), r.valorTabela(), Long.valueOf(a.getName()));
     }
     @PatchMapping("/unidades/{id}/status")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','INCORPORADOR')")
-    public UnidadeImobiliariaEntity unitStatus(@PathVariable Long id,@Valid @RequestBody UnitStatusRequest r,Authentication a) {
-        var e=em.find(UnidadeImobiliariaEntity.class,id,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if(e==null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        operation.project(e.getProjetoObraId());
-        if(!e.getStatusVenda().equals(r.situacaoEsperada())) throw new ResponseStatusException(HttpStatus.CONFLICT,"A situação da unidade mudou. Atualize a consulta.");
-        e.setStatusVenda(r.status());if(!"RESERVADO".equals(r.status()))e.setReservaUsuarioId(null);audit("UNIDADE_"+r.status(),"unidade_imobiliaria",id,a);return e;
+    public GestaoComplementarPort.Unidade unitStatus(@PathVariable Long id,@Valid @RequestBody UnitStatusRequest r,Authentication a) {
+        return gestao.atualizarStatusUnidade(TenantContext.getCurrentTenant(), id, r.situacaoEsperada(),
+                r.status(), Long.valueOf(a.getName()));
     }
     @PostMapping("/cotacoes") @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','INCORPORADOR')")
-    public CotacaoB2BEntity quote(@Valid @RequestBody QuoteRequest r,Authentication a) {
-        var supplier=em.find(FornecedorB2BEntity.class,r.fornecedorB2bId(),jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if(supplier==null || !TenantContext.getCurrentTenant().equals(supplier.getEmpresaId())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        var e=CotacaoB2BEntity.builder().empresaId(TenantContext.getCurrentTenant()).fornecedorB2bId(r.fornecedorB2bId())
-            .codigoCotacao(r.codigoCotacao().trim()).valorProposta(r.valorProposta()).prazoEntregaDias(r.prazoEntregaDias()).statusCotacao("EM_ANALISE").build();
-        em.persist(e);audit("CRIAR_COTACAO","cotacao_b2b",e.getId(),a);return e;
+    public GestaoComplementarPort.Cotacao quote(@Valid @RequestBody QuoteRequest r,Authentication a) {
+        return gestao.criarCotacao(TenantContext.getCurrentTenant(), r.fornecedorB2bId(), r.codigoCotacao(),
+                r.valorProposta(), r.prazoEntregaDias(), Long.valueOf(a.getName()));
     }
     @PostMapping("/garantias") @ResponseStatus(HttpStatus.CREATED)
     public GarantiaPosVendaEntity warranty(@Valid @RequestBody WarrantyRequest r,Authentication a) {

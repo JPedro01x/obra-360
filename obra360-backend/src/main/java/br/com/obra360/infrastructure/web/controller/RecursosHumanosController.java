@@ -3,6 +3,7 @@ package br.com.obra360.infrastructure.web.controller;
 import static br.com.obra360.infrastructure.persistence.adapter.FuncionarioHistoricoMapper.dadosHistorico;
 
 import br.com.obra360.application.service.OperacaoService;
+import br.com.obra360.application.usecase.ConsultarRecursosHumanos;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -25,6 +26,7 @@ import java.util.*;
 @RestController @RequestMapping("/api/v1/workspace/rh") @RequiredArgsConstructor
 @Transactional @PreAuthorize("hasAnyRole('SUPER_ADMIN','RH')")
 public class RecursosHumanosController {
+    private final ConsultarRecursosHumanos consultas;
     private final EntityManager em;
     private final OperacaoService operation;
     private final ObjectMapper mapper;
@@ -32,10 +34,6 @@ public class RecursosHumanosController {
     private final br.com.obra360.application.service.AcessoFuncionarioService acessos;
     private final br.com.obra360.application.service.PlanningDates dates;
     private final br.com.obra360.application.service.NotificacaoService notifications;
-    private static final Map<String,Class<? extends RhBase>> TYPES=Map.of(
-        "estrutura",RhEstruturaEntity.class,"funcionarios",RhFuncionarioEntity.class,"ponto",RhPontoEntity.class,
-        "afastamentos",RhAfastamentoEntity.class,"beneficios",RhBeneficioEntity.class,"folhas",RhFolhaEntity.class,
-        "lancamentos",RhLancamentoEntity.class,"treinamentos",RhTreinamentoEntity.class,"vagas",RhVagaEntity.class,"candidatos",RhCandidatoEntity.class);
     private Long tenant(){return TenantContext.getCurrentTenant();}
     private ResponseStatusException bad(String message){return new ResponseStatusException(HttpStatus.BAD_REQUEST,message);}
     private void conflict(String message){throw new ResponseStatusException(HttpStatus.CONFLICT,message);}
@@ -65,73 +63,22 @@ public class RecursosHumanosController {
     private RhFuncionarioEntity activeEmployee(Long id){var e=employee(id);if(!"ATIVO".equals(e.getSituacao()))conflict("Funcionário desligado ou inativo.");return e;}
     private void employmentDate(RhFuncionarioEntity e,LocalDate date){if(date.isBefore(e.getAdmissao())||(e.getDesligamento()!=null&&date.isAfter(e.getDesligamento())))throw bad("Data fora do vínculo do funcionário.");}
     private void structure(Long department,Long job){var d=own(RhEstruturaEntity.class,department);var c=own(RhEstruturaEntity.class,job);if(!"DEPARTAMENTO".equals(d.getTipo())||!"CARGO".equals(c.getTipo())||!department.equals(c.getDepartamentoId())||!Boolean.TRUE.equals(d.getAtivo())||!Boolean.TRUE.equals(c.getAtivo()))throw bad("Selecione departamento e cargo ativos compatíveis.");}
-    private String masked(String cpf){return "***.***."+cpf.substring(6,9)+"-**";}
-    @SuppressWarnings("unchecked") private Object safe(RhBase e){if(e instanceof RhFuncionarioEntity f){Map<String,Object> value=mapper.convertValue(f,Map.class);value.put("cpf",masked(f.getCpf()));var department=em.find(RhEstruturaEntity.class,f.getDepartamentoId());var job=em.find(RhEstruturaEntity.class,f.getCargoId());value.put("departamentoNome",department!=null&&f.getEmpresaId().equals(department.getEmpresaId())?department.getNome():null);value.put("cargoNome",job!=null&&f.getEmpresaId().equals(job.getEmpresaId())?job.getNome():null);return value;}return e;}
-
     @GetMapping("/registros/{resource}") @Transactional(readOnly=true)
     public Map<String,Object> list(@PathVariable String resource,@RequestParam(defaultValue="0") @Min(0) int page,
         @RequestParam(defaultValue="25") @Min(1) @Max(100) int size,@RequestParam(required=false) Long funcionarioId,
         @RequestParam(required=false) Long folhaId,@RequestParam(defaultValue="") @Size(max=100) String q){
-        var type=TYPES.get(resource);if(type==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        // MVC @Min constraints are also checked explicitly for older method validation setups.
-        if(page<0||page>100000||size<1||size>100)throw bad("Página inválida.");
-        String where=" from "+type.getSimpleName()+" e where e.empresaId=:t";
-        if (type == RhCandidatoEntity.class || type == RhLancamentoEntity.class) where += " and e.arquivado=false";
-        Map<String,Object> params=new HashMap<>();params.put("t",tenant());
-        if(funcionarioId!=null&&Set.of("ponto","afastamentos","beneficios","treinamentos","lancamentos").contains(resource)){where+=" and e.funcionarioId=:f";params.put("f",funcionarioId);}
-        if(folhaId!=null&&resource.equals("lancamentos")){where+=" and e.folhaId=:h";params.put("h",folhaId);}
-        if(!q.isBlank()&&Set.of("funcionarios","estrutura","vagas","candidatos").contains(resource)){
-            String field=resource.equals("vagas")?"titulo":"nome";where+=" and lower(e."+field+") like :q";params.put("q","%"+q.trim().toLowerCase(Locale.ROOT)+"%");}
-        var count=em.createQuery("select count(e)"+where,Long.class);var rows=em.createQuery("select e"+where+" order by e.id desc",type);
-        params.forEach((k,v)->{count.setParameter(k,v);rows.setParameter(k,v);});
-        return Map.of("items",rows.setFirstResult(page*size).setMaxResults(size).getResultList().stream().map(this::safe).toList(),"total",count.getSingleResult(),"page",page,"size",size);
+        var result=consultas.listar(tenant(),resource,page,size,funcionarioId,folhaId,q);
+        return Map.of("items",result.items(),"total",result.total(),"page",result.page(),"size",result.size());
     }
     @GetMapping("/registros/{resource}/{id}")
-    public RhBase detail(@PathVariable String resource,@PathVariable Long id){var type=TYPES.get(resource);if(type==null)throw new ResponseStatusException(HttpStatus.NOT_FOUND);return own(type,id);}
+    public Map<String,Object> detail(@PathVariable String resource,@PathVariable Long id){return consultas.detalhes(tenant(),resource,id);}
     @GetMapping("/opcoes/{resource}") @Transactional(readOnly=true)
     public List<Map<String,Object>> options(@PathVariable String resource,@RequestParam(defaultValue="") @Size(max=100) String q,
         @RequestParam(required=false) Long departamentoId,@RequestParam(required=false) Long projetoObraId){
-        String type,field,extra="";
-        switch(resource){
-            case "departamentos" -> {type="RhEstruturaEntity";field="nome";extra=" and e.tipo='DEPARTAMENTO' and e.ativo=true";}
-            case "cargos" -> {type="RhEstruturaEntity";field="nome";extra=" and e.tipo='CARGO' and e.ativo=true";}
-            case "funcionarios" -> {type="RhFuncionarioEntity";field="nome";}
-            case "folhas" -> {type="RhFolhaEntity";field="competencia";}
-            case "vagas" -> {type="RhVagaEntity";field="titulo";}
-            case "usuarios" -> {type="UsuarioEntity";field="nome";extra=" and e.ativo=true";}
-            case "projetos" -> {type="ProjetoObraEntity";field="nome";}
-            case "equipes" -> {type="EquipeTrabalhoEntity";field="nomeEquipe";extra=" and e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId=:t)";}
-            default -> throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        }
-        String scope=resource.equals("equipes")?"1=1":"e.empresaId=:t";
-        if(departamentoId!=null) {
-            if(!resource.equals("cargos") || departamentoId<1)throw bad("Filtro de departamento inválido.");
-            var departments=em.createQuery("select e from RhEstruturaEntity e where e.id=:id and e.empresaId=:t",RhEstruturaEntity.class)
-                .setParameter("id",departamentoId).setParameter("t",tenant()).setMaxResults(1).getResultList();
-            if(departments.isEmpty()||!"DEPARTAMENTO".equals(departments.get(0).getTipo())||!Boolean.TRUE.equals(departments.get(0).getAtivo()))
-                throw bad("O departamento selecionado não está ativo nesta empresa. Atualize a seleção antes de escolher a função.");
-            extra+=" and e.departamentoId=:department";
-        }
-        if(projetoObraId!=null) {
-            if(!resource.equals("equipes") || projetoObraId<1)throw bad("Filtro de obra inválido.");
-            var project=em.find(ProjetoObraEntity.class,projetoObraId);
-            if(project==null || !tenant().equals(project.getEmpresaId()))throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-            extra+=" and e.projetoObraId=:project";
-        }
-        var query=em.createQuery("select e.id,e."+field+" from "+type+" e where "+scope+extra+" and lower(e."+field+") like :q order by e."+field,Object[].class)
-            .setParameter("t",tenant()).setParameter("q","%"+q.trim().toLowerCase(Locale.ROOT)+"%").setMaxResults(200);
-        if(departamentoId!=null)query.setParameter("department",departamentoId);
-        if(projetoObraId!=null)query.setParameter("project",projetoObraId);
-        return query.getResultList().stream().map(r->Map.<String,Object>of("id",r[0],"nome",r[1])).toList();
+        return consultas.opcoes(tenant(),resource,q,departamentoId,projetoObraId);
     }
     @GetMapping("/resumo") @Transactional(readOnly=true)
-    public Map<String,Object> summary(){
-        long staff=em.createQuery("select count(e) from RhFuncionarioEntity e where e.empresaId=:t and e.situacao='ATIVO'",Long.class).setParameter("t",tenant()).getSingleResult();
-        long pending=em.createQuery("select count(e) from RhAfastamentoEntity e where e.empresaId=:t and e.situacao='SOLICITADO'",Long.class).setParameter("t",tenant()).getSingleResult();
-        long expiring=em.createQuery("select count(e) from RhTreinamentoEntity e where e.empresaId=:t and e.validade<=:d",Long.class).setParameter("t",tenant()).setParameter("d",LocalDate.now().plusDays(30)).getSingleResult();
-        long vacancies=em.createQuery("select count(e) from RhVagaEntity e where e.empresaId=:t and e.situacao='ABERTA'",Long.class).setParameter("t",tenant()).getSingleResult();
-        return Map.of("funcionariosAtivos",staff,"solicitacoesPendentes",pending,"validadesAte30Dias",expiring,"vagasAbertas",vacancies);
-    }
+    public Map<String,Object> summary(){return consultas.resumo(tenant());}
 
     @RequestMapping(value={"/estrutura","/estrutura/{id}"},method={RequestMethod.POST,RequestMethod.PUT})
     public RhEstruturaEntity structureSave(@PathVariable(required=false) Long id,@RequestParam(defaultValue="-1") long versao,@Valid @RequestBody StructureRequest r,Authentication a){

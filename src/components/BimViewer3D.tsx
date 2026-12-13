@@ -5,6 +5,7 @@ import { BuildingElement, ConstructionOccurrence, Project, RoleId, ThemeMode } f
 import { INITIAL_OCCURRENCES, USER_ROLES, getDefaultElementsForProject } from '../data/mockData';
 import { renderPlanReference, type OpenPlanReference } from '../services/planReference';
 import { recognizeWalls } from '../services/wallRecognition';
+import type { IfcReadResult } from '../services/RealIfcParser';
 import { 
   Box, Eye, Layers, Calendar, CheckCircle2, Clock, 
   AlertCircle, Sparkles, Upload, FileText, ChevronRight, Check, X, Move, Plus, Trash2, Sliders, Lock, Search, Building2, MapPin, Play, Pause, RefreshCw, AlertTriangle, ShieldCheck, Camera, FolderPlus, FileUp 
@@ -79,6 +80,13 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
   const [showModelManagerModal, setShowModelManagerModal] = useState<boolean>(false);
   const [isParsingIfc, setIsParsingIfc] = useState<boolean>(false);
   const [ifcFileName, setIfcFileName] = useState<string>('');
+  const ifcWorkerRef = useRef<Worker | null>(null);
+  const ifcTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    ifcWorkerRef.current?.terminate();
+    if (ifcTimeoutRef.current !== null) window.clearTimeout(ifcTimeoutRef.current);
+  }, []);
 
   const selectedElement = elements.find((e) => e.id === selectedElementId);
   const userPermissions = USER_ROLES[currentRole]?.permissions || [];
@@ -466,12 +474,24 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
     // Dynamic Elements added by user
     elements.forEach((elem) => {
       if (elem.geometry3d && elem.position) {
-        const geometry = new THREE.BoxGeometry(
-          elem.geometry3d.width,
-          elem.geometry3d.height,
-          elem.geometry3d.depth,
-        );
-        const material = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.82 });
+        let geometry: THREE.BufferGeometry;
+        if (elem.geometry3d.positionsBase64 && elem.geometry3d.indicesBase64) {
+          const decode = (encoded: string) => Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+          const positionsBytes = decode(elem.geometry3d.positionsBase64);
+          const indicesBytes = decode(elem.geometry3d.indicesBase64);
+          if (positionsBytes.byteLength % 12 !== 0 || indicesBytes.byteLength % 12 !== 0) return;
+          geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positionsBytes.buffer), 3));
+          geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indicesBytes.buffer), 1));
+          geometry.computeVertexNormals();
+        } else {
+          geometry = new THREE.BoxGeometry(
+            elem.geometry3d.width,
+            elem.geometry3d.height,
+            elem.geometry3d.depth,
+          );
+        }
+        const material = new THREE.MeshStandardMaterial({ color: elem.geometry3d.color || 0xd97706, roughness: 0.82, side: THREE.DoubleSide });
         const wall = new THREE.Mesh(geometry, material);
         wall.position.set(elem.position[0], elem.position[1], elem.position[2]);
         wall.rotation.y = elem.geometry3d.rotationY;
@@ -554,36 +574,105 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
       cancelAnimationFrame(animationFrameId);
       domElem.removeEventListener('click', handleCanvasClick);
       window.removeEventListener('resize', handleResize);
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      meshesGroup.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        geometries.add(object.geometry);
+        for (const material of Array.isArray(object.material) ? object.material : [object.material])
+          materials.add(material);
+      });
+      geometries.forEach((geometry) => geometry.dispose());
+      materials.forEach((material) => material.dispose());
       renderer.dispose();
     };
   }, [elements, isDark, viewMode, selectedWeek, activeProject?.id, activeProject?.type]);
 
-  // IFC / BIM File Import Simulation Handler
+  // IFC STEP import with real geometry parsing in a dedicated worker.
   const handleUploadIfcFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-
+    ifcWorkerRef.current?.terminate();
+    if (ifcTimeoutRef.current !== null) window.clearTimeout(ifcTimeoutRef.current);
     setIfcFileName(file.name);
     setIsParsingIfc(true);
-
-    setTimeout(() => {
+    const worker = new Worker(new URL('../services/IfcWorker.ts', import.meta.url), { type: 'module' });
+    ifcWorkerRef.current = worker;
+    const finish = () => {
+      if (ifcTimeoutRef.current !== null) window.clearTimeout(ifcTimeoutRef.current);
+      ifcTimeoutRef.current = null;
+      ifcWorkerRef.current = null;
+      worker.terminate();
       setIsParsingIfc(false);
-      setShowModelManagerModal(false);
-
-      const pId = activeProject?.id || 'PRJ-NEW';
-      const parsedElements: BuildingElement[] = [
-        { id: `${pId}-IFC-1`, projectId: pId, name: `[IFC] Fundação Radier (${file.name})`, category: 'Fundação', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 1, materialUsed: 'Concreto Fck 35MPa', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 0.3, 0] },
-        { id: `${pId}-IFC-2`, projectId: pId, name: `[IFC] Pilares Estruturais IfcColumn (${file.name})`, category: 'Estrutura', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 2, materialUsed: 'Concreto Armado CA-50', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 2.8, 0] },
-        { id: `${pId}-IFC-3`, projectId: pId, name: `[IFC] Vigas & Lajes IfcBeam/IfcSlab`, category: 'Estrutura', status: 'EM_EXECUCAO', progressPercent: 70, assignedWeek: 3, materialUsed: 'Laje Protendida H16', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 4.6, 0] },
-        { id: `${pId}-IFC-4`, projectId: pId, name: `[IFC] Paredes de Vedação IfcWallStandardCase`, category: 'Alvenaria', status: 'EM_EXECUCAO', progressPercent: 45, assignedWeek: 4, materialUsed: 'Alvenaria e Esquadrias', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [-4.9, 2.8, 0] },
-        { id: `${pId}-IFC-5`, projectId: pId, name: `[IFC] Cobertura Técnica IfcRoof`, category: 'Acabamento', status: 'PLANEJADO', progressPercent: 0, assignedWeek: 5, materialUsed: 'Cobertura Estrutural', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 6.2, 0] }
-      ];
-
-      if (onResetModel) {
-        onResetModel(parsedElements, `Arquivo "${file.name}" Importado com Sucesso`);
+    };
+    ifcTimeoutRef.current = window.setTimeout(() => {
+      finish();
+      onSendToast('error', 'Leitura IFC excedeu o tempo', 'Tente um IFC menor ou simplifique as geometrias do arquivo.');
+    }, 60000);
+    worker.onmessage = (event: MessageEvent<{ result?: IfcReadResult; error?: string }>) => {
+      finish();
+      if (event.data.error || !event.data.result) {
+        onSendToast('error', 'Falha ao importar IFC', event.data.error || 'O leitor não retornou dados.');
+        return;
       }
-      onSendToast('success', 'Arquivo BIM IFC Importado', `Modelo 3D extraído com sucesso a partir de ${file.name}.`);
-    }, 1800);
+      const result = event.data.result;
+      const meshes = result.modelMeshes || [];
+      if (!meshes.length) {
+        onSendToast('error', 'IFC sem geometria renderizável', 'O arquivo foi lido, mas não contém malhas compatíveis para exibição 3D.');
+        return;
+      }
+      const projectId = activeProject?.id || 'PRJ-NEW';
+      const importedAt = new Date().toLocaleString('pt-BR');
+      const imported: BuildingElement[] = meshes.map((mesh) => {
+        const type = mesh.sourceType.toLowerCase();
+        const category: BuildingElement['category'] = /wall|door|window|curtainwall/.test(type)
+          ? 'Alvenaria'
+          : /pipe|duct|cable|flow|distribution/.test(type)
+            ? 'Instalações'
+            : /footing|pile|foundation/.test(type)
+              ? 'Fundação'
+              : /roof|covering|stair|ramp|plate/.test(type)
+                ? 'Acabamento'
+                : 'Estrutura';
+        return {
+          id: `${projectId}-IFC-${mesh.sourceExpressId}-${mesh.sourceGlobalId.slice(0, 8)}`,
+          projectId,
+          name: mesh.sourceName || `${mesh.sourceType} #${mesh.sourceExpressId}`,
+          category,
+          status: 'PLANEJADO',
+          progressPercent: 0,
+          assignedWeek: 1,
+          materialUsed: 'Material informado no IFC',
+          lastUpdatedBy: USER_ROLES[currentRole].title,
+          lastUpdatedAt: importedAt,
+          position: [mesh.x, mesh.y, mesh.z],
+          geometry3d: {
+            width: mesh.largura,
+            height: mesh.altura,
+            depth: mesh.profundidade,
+            rotationY: 0,
+            positionsBase64: mesh.positionsBase64,
+            indicesBase64: mesh.indicesBase64,
+            color: mesh.cor,
+          },
+        };
+      });
+      if (onResetModel) onResetModel(imported, `Arquivo IFC "${file.name}" importado`);
+      else imported.forEach(({ id: _id, lastUpdatedAt: _updatedAt, ...element }) => onAddElement(element));
+      setShowModelManagerModal(false);
+      const omitted = result.omittedGeometryCount || 0;
+      onSendToast(
+        'success',
+        'Importação IFC concluída',
+        `${imported.length} malha(s) real(is) importada(s) de ${file.name}.${omitted ? ` ${omitted} elemento(s) sem geometria foram ignorados.` : ''}`,
+      );
+    };
+    worker.onerror = () => {
+      finish();
+      onSendToast('error', 'Falha ao ler IFC', 'Não foi possível iniciar ou concluir o leitor de geometria IFC.');
+    };
+    worker.postMessage({ file, includeGeometry: true });
   };
 
   // AI 2D -> 3D Generation Simulation Handler
@@ -1547,13 +1636,13 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
                         <span>Upload Arquivo IFC / BIM</span>
                       </div>
                       <p className={`text-[11px] leading-relaxed ${textMuted}`}>
-                        Faça upload de arquivo <strong>.ifc, .obj, .gltf</strong> exportado do Revit, Archicad ou AutoCAD.
+                        Leia a geometria real de um arquivo IFC STEP exportado do Revit, Archicad ou outro software BIM.
                       </p>
                     </div>
                     <label className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition text-center cursor-pointer shadow-md shadow-blue-600/20 block">
                       <input
                         type="file"
-                        accept=".ifc,.gltf,.obj,.dwg"
+                        accept=".ifc"
                         className="hidden"
                         onChange={handleUploadIfcFile}
                       />

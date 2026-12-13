@@ -1,20 +1,55 @@
-package br.com.obra360.application.service;
+package br.com.obra360.infrastructure.persistence.adapter;
 
+import br.com.obra360.application.port.out.WorkspaceDetailsPort;
+import br.com.obra360.application.service.FinanceiroObraService;
 import br.com.obra360.domain.entity.*;
-import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.persistence.EntityManager;
-import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.*;
 import java.util.function.Predicate;
 
 /** Read-only, tenant-scoped projections. Never returns personnel or authentication secrets. */
-@Service
+@Repository
 @Transactional(readOnly=true)
-public class DetalhesCadastroService {
+public class WorkspaceDetailsJpaAdapter implements WorkspaceDetailsPort {
     private final EntityManager em;
     private final FinanceiroObraService finance;
-    public DetalhesCadastroService(EntityManager em,FinanceiroObraService finance){this.em=em;this.finance=finance;}
+    public WorkspaceDetailsJpaAdapter(EntityManager em,FinanceiroObraService finance){this.em=em;this.finance=finance;}
+    private static final Map<String, String> QUERIES = Map.ofEntries(
+        Map.entry("acessos", "from AcessoExternoEntity e where e.empresaId = :tenant"),
+        Map.entry("fornecedores", "from FornecedorB2BEntity e where e.arquivado = false and e.empresaId = :tenant"),
+        Map.entry("movimentacoes", "from MovimentacaoEstoqueEntity e where e.itemEstoqueId in (select i.id from ItemEstoqueEntity i where i.empresaId = :tenant)"),
+        Map.entry("consumos", "from ConsumoOrdemEntity e where e.itemEstoqueId in (select i.id from ItemEstoqueEntity i where i.empresaId = :tenant)"),
+        Map.entry("usuarios", "from UsuarioEntity e where e.empresaId = :tenant"),
+        Map.entry("projetos", "from ProjetoObraEntity e where e.arquivado = false and e.empresaId = :tenant"),
+        Map.entry("estoque", "from ItemEstoqueEntity e where e.arquivado = false and e.empresaId = :tenant and e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("documentos", "from DocumentoProjetoEntity e where e.arquivado = false and e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("cronograma", "from EtapaCronogramaEntity e where e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("qualidade", "from OcorrenciaQualidadeEntity e where e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("equipes", "from EquipeTrabalhoEntity e where e.arquivado = false and e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("unidades", "from UnidadeImobiliariaEntity e where e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("contratos", "from ContratoServicoEntity e where e.empresaId = :tenant and e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant)"),
+        Map.entry("cotacoes", "from CotacaoB2BEntity e where e.empresaId = :tenant"),
+        Map.entry("compras", "from RequisicaoCompraEntity e where e.empresaId = :tenant"),
+        Map.entry("coberturas", "from CoberturaGarantiaEntity e where e.empresaId = :tenant"),
+        Map.entry("auditoria", "from LogAuditoriaEntity e where e.empresaId = :tenant"),
+        Map.entry("ordens", "from SolicitacaoServicoEntity e where e.contratoServicoId in (select c.id from ContratoServicoEntity c where c.empresaId = :tenant)"),
+        Map.entry("garantias", "from GarantiaPosVendaEntity e where e.unidadeImobiliariaId in (select u.id from UnidadeImobiliariaEntity u where u.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId = :tenant))")
+    );
+
+    @Override
+    public Map<String,Object> carregar(long empresaId,String resource,long registroId,String section,int page,
+            Set<String> recursosRelacionadosPermitidos,boolean models) {
+        String scope = QUERIES.get(resource);
+        if (scope == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        var rows = em.createQuery("select e " + scope + " and e.id=:id", Object.class)
+                .setParameter("tenant", empresaId).setParameter("id", registroId).getResultList();
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Cadastro não encontrado nesta empresa.");
+        return details(empresaId, resource, rows.get(0), section, page, recursosRelacionadosPermitidos::contains, models);
+    }
     public record Column(String label,String type){}
     public record Section(String key,String title,String resource,List<Column> columns,List<List<Object>> rows,long total,int page){}
     public record Metric(String label,Object value,String type,String note){}
@@ -23,15 +58,15 @@ public class DetalhesCadastroService {
     private Column date(String label){return new Column(label,"date");}
     private class View {
         final List<Section> sections=new ArrayList<>();final List<Metric> metrics=new ArrayList<>();
-        final String selected;final int page;final Predicate<String> readable;
-        View(String selected,int page,Predicate<String> readable){this.selected=selected;this.page=page;this.readable=readable;}
+        final String selected;final int page;final Predicate<String> readable;final long tenant;
+        View(String selected,int page,Predicate<String> readable,long tenant){this.selected=selected;this.page=page;this.readable=readable;this.tenant=tenant;}
         void add(String key,String title,String resource,String columns,String from,List<Column> labels,Long id){
             if(!selected.isEmpty()&&!selected.equals(key))return;
             if(!resource.isEmpty()&&!readable.test(resource))return;
             int current=key.equals(selected)?page:0;
             var rows=em.createQuery("select "+columns+" "+from+" order by e.id desc",Object[].class)
-                .setParameter("tenant",TenantContext.getCurrentTenant()).setParameter("id",id).setFirstResult(current*10).setMaxResults(10).getResultList();
-            long count=em.createQuery("select count(e) "+from,Long.class).setParameter("tenant",TenantContext.getCurrentTenant()).setParameter("id",id).getSingleResult();
+                .setParameter("tenant",tenant).setParameter("id",id).setFirstResult(current*10).setMaxResults(10).getResultList();
+            long count=em.createQuery("select count(e) "+from,Long.class).setParameter("tenant",tenant).setParameter("id",id).getSingleResult();
             sections.add(new Section(key,title,resource,labels,rows.stream().map(r->Arrays.asList(r)).toList(),count,current));
         }
         void project(Long id){add("obra","Obra","projetos","e.id,e.nome,e.dataInicio,e.dataPrevisaoFim","from ProjetoObraEntity e where e.empresaId=:tenant and e.id=:id",List.of(col("ID"),col("Nome"),date("Início"),date("Entrega prevista")),id);}
@@ -46,14 +81,14 @@ public class DetalhesCadastroService {
         void unit(Long id){add("unidade","Unidade imobiliária","unidades","e.id,e.codigoUnidade,e.statusVenda,e.areaPrivativaM2","from UnidadeImobiliariaEntity e join ProjetoObraEntity p on p.id=e.projetoObraId where p.empresaId=:tenant and e.id=:id",List.of(col("ID"),col("Unidade"),col("Situação"),col("Área (m²)")),id);}
         void quotes(Long id,boolean supplier){add("cotacoes","Cotações","cotacoes","e.id,e.codigoCotacao,e.valorProposta,e.statusCotacao,e.prazoEntregaDias","from CotacaoB2BEntity e where e.empresaId=:tenant and e."+(supplier?"fornecedorB2bId":"requisicaoCompraId")+"=:id",List.of(col("ID"),col("Cotação"),money("Proposta"),col("Situação"),col("Entrega em dias")),id);}
     }
-    private Object value(String select,String from,Long id){return em.createQuery("select "+select+" "+from).setParameter("tenant",TenantContext.getCurrentTenant()).setParameter("id",id).getSingleResult();}
-    public Map<String,Object> details(String resource,Object record,String section,int page,Predicate<String> readable,boolean models){
-        var v=new View(section,page,readable);
+    private Object value(String select,String from,Long id,long tenant){return em.createQuery("select "+select+" "+from).setParameter("tenant",tenant).setParameter("id",id).getSingleResult();}
+    private Map<String,Object> details(long tenant,String resource,Object record,String section,int page,Predicate<String> readable,boolean models){
+        var v=new View(section,page,readable,tenant);
         if(record instanceof ProjetoObraEntity p){
             Long id=p.getId();
-            var engineer=em.createQuery("select u.nome from UsuarioEntity u where u.empresaId=:tenant and u.id=:id",String.class).setParameter("tenant",TenantContext.getCurrentTenant()).setParameter("id",p.getEngenheiroResponsavelId()).getResultList();
+            var engineer=em.createQuery("select u.nome from UsuarioEntity u where u.empresaId=:tenant and u.id=:id",String.class).setParameter("tenant",tenant).setParameter("id",p.getEngenheiroResponsavelId()).getResultList();
             v.metrics.add(new Metric("Engenheiro responsável",engineer.isEmpty()?null:engineer.get(0),"text","Responsável cadastrado na obra."));
-            v.metrics.add(new Metric("Evolução do cronograma",value("avg(e.percentualExecutado)","from EtapaCronogramaEntity e join ProjetoObraEntity p on p.id=e.projetoObraId where p.empresaId=:tenant and p.id=:id",id),"percent","Média simples das etapas cadastradas; sem etapas, evolução não informada."));
+            v.metrics.add(new Metric("Evolução do cronograma",value("avg(e.percentualExecutado)","from EtapaCronogramaEntity e join ProjetoObraEntity p on p.id=e.projetoObraId where p.empresaId=:tenant and p.id=:id",id,tenant),"percent","Média simples das etapas cadastradas; sem etapas, evolução não informada."));
             if(readable.test("contratos")){
                 var financial=finance.summary(id);
                 v.metrics.add(new Metric("Investimento aprovado",financial.get("investimentoAprovado"),"money","Última revisão aprovada do orçamento da obra."));
@@ -62,9 +97,9 @@ public class DetalhesCadastroService {
                 v.metrics.add(new Metric("Créditos por devolução",financial.get("creditosDevolucao"),"money","Créditos a receber do fornecedor; não comprovam reembolso bancário."));
                 v.metrics.add(new Metric("Saldo do orçamento",financial.get("saldoOrcamento"),"money","Investimento aprovado menos despesas comprometidas, descontados créditos por devolução."));
                 v.metrics.add(new Metric("VGV estimado",p.getVgvEstimado(),"money","Estimativa de vendas; não é o investimento nem o orçamento da obra."));
-                v.metrics.add(new Metric("Contratos ativos",value("coalesce(sum(e.valorTotal),0)","from ContratoServicoEntity e where e.empresaId=:tenant and e.projetoObraId=:id and e.ativo=true",id),"money","Compromissos contratados; não comprovam pagamento."));
-                v.metrics.add(new Metric("Materiais consumidos",value("coalesce(sum(e.custoTotalInsumo),0)","from ConsumoOrdemEntity e join ItemEstoqueEntity i on i.id=e.itemEstoqueId where i.empresaId=:tenant and i.projetoObraId=:id",id),"money","Consumos registrados nas OS; não representa o gasto total da obra."));
-                v.metrics.add(new Metric("Compras recebidas",value("coalesce(sum(m.valorTotal),0)","from RequisicaoCompraEntity e join ItemEstoqueEntity i on i.id=e.itemEstoqueId join MovimentacaoEstoqueEntity m on m.id=e.movimentacaoId where e.empresaId=:tenant and i.projetoObraId=:id and e.status='RECEBIDO'",id),"money","Valor dos recebimentos registrados; não somar ao consumo dos mesmos materiais."));
+                v.metrics.add(new Metric("Contratos ativos",value("coalesce(sum(e.valorTotal),0)","from ContratoServicoEntity e where e.empresaId=:tenant and e.projetoObraId=:id and e.ativo=true",id,tenant),"money","Compromissos contratados; não comprovam pagamento."));
+                v.metrics.add(new Metric("Materiais consumidos",value("coalesce(sum(e.custoTotalInsumo),0)","from ConsumoOrdemEntity e join ItemEstoqueEntity i on i.id=e.itemEstoqueId where i.empresaId=:tenant and i.projetoObraId=:id",id,tenant),"money","Consumos registrados nas OS; não representa o gasto total da obra."));
+                v.metrics.add(new Metric("Compras recebidas",value("coalesce(sum(m.valorTotal),0)","from RequisicaoCompraEntity e join ItemEstoqueEntity i on i.id=e.itemEstoqueId join MovimentacaoEstoqueEntity m on m.id=e.movimentacaoId where e.empresaId=:tenant and i.projetoObraId=:id and e.status='RECEBIDO'",id,tenant),"money","Valor dos recebimentos registrados; não somar ao consumo dos mesmos materiais."));
             }
             v.teams(id);v.members(id,false);v.contracts(id,false);v.orders(id,"c.projetoObraId");
             v.add("cronograma","Etapas e evolução","cronograma","e.id,e.nomeEtapa,e.percentualExecutado,e.dataInicioPrevista,e.dataFimPrevista","from EtapaCronogramaEntity e join ProjetoObraEntity p on p.id=e.projetoObraId where p.empresaId=:tenant and p.id=:id",List.of(col("ID"),col("Etapa"),new Column("Executado (%)","number"),date("Início previsto"),date("Fim previsto")),id);

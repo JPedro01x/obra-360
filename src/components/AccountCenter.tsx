@@ -212,10 +212,11 @@ export function AccountCenter({ admin }: { admin: boolean }) {
                 e.preventDefault();
                 const values = new FormData(e.currentTarget);
                 run(async () => {
-                  await requestApi(`/v1/workspace/atendimento/${t.id}`, {
+                  const updated = await requestApi<Ticket>(`/v1/workspace/atendimento/${t.id}`, {
                     method: 'PATCH',
                     body: JSON.stringify({ ...Object.fromEntries(values), versao: t.versao }),
                   });
+                  setTickets((items) => items.map((item) => item.id === updated.id ? updated : item));
                 });
               }}
             >

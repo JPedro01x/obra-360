@@ -158,6 +158,9 @@ export interface BuildingElement {
     height: number;
     depth: number;
     rotationY: number;
+    positionsBase64?: string;
+    indicesBase64?: string;
+    color?: string;
   };
 }
 

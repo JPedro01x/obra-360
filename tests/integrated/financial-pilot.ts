@@ -50,7 +50,8 @@ export async function financialPilot(page: Page, request: APIRequestContext, inf
   await save();
   await page.getByRole('button', { name: 'Aprovar orçamento', exact: true }).click();
   await save();
-  expect((await get(`/workspace/gestao/resumo/${project.id}`)).investimentoAprovado).toBe(25000);
+  const baseline = await get(`/workspace/gestao/resumo/${project.id}`);
+  expect(baseline.investimentoAprovado).toBe(25000);
 
   await page.getByRole('button', { name: 'Pedidos de materiais', exact: true }).click();
   await page.getByLabel('Obra da gestão', { exact: true }).selectOption(String(project.id));
@@ -170,12 +171,12 @@ export async function financialPilot(page: Page, request: APIRequestContext, inf
     .items[0];
   expect(bank.baixaId).toBe(payment.id);
   const totals = await get(`/workspace/gestao/resumo/${project.id}`);
-  expect(totals.despesasComprometidas).toBe(140);
-  expect(totals.creditosDevolucao).toBe(20);
-  expect(totals.pagamentosRegistrados).toBe(40);
-  expect(totals.saldoPagar).toBe(100);
-  expect(totals.saldoReceber).toBe(20);
-  expect(totals.saldoOrcamento).toBe(24880);
+  expect(totals.despesasComprometidas).toBe(baseline.despesasComprometidas + 140);
+  expect(totals.creditosDevolucao).toBe(baseline.creditosDevolucao + 20);
+  expect(totals.pagamentosRegistrados).toBe(baseline.pagamentosRegistrados + 40);
+  expect(totals.saldoPagar).toBe(baseline.saldoPagar + 100);
+  expect(totals.saldoReceber).toBe(baseline.saldoReceber + 20);
+  expect(totals.saldoOrcamento).toBe(baseline.saldoOrcamento - 120);
   await page.screenshot({
     path: info.outputPath('piloto-financeiro-conciliacao.png'),
     fullPage: true,
