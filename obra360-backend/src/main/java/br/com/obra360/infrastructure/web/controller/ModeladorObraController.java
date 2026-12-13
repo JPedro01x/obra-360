@@ -107,7 +107,7 @@ public class ModeladorObraController {
         var current = references.find(e.getReferenciaId(), tenant());
         Long referenceId = e.getReferenciaId();
         if (metadata != null) {
-            referenceId = references.save(tenant(), current, metadata, file, r.documento()).getId();
+            referenceId = references.save(tenant(), metadata, file, r.documento()).getId();
         } else if (r.removerReferencia() || (current != null && r.documento().pavimentos().stream()
                 .noneMatch(floor -> floor.id().equals(current.getPavimentoId())))) {
             referenceId = null;

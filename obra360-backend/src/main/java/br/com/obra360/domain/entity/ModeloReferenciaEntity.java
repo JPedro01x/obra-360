@@ -12,7 +12,7 @@ public class ModeloReferenciaEntity {
     private Long id;
     @JsonIgnore @Column(name = "empresa_id", nullable = false)
     private Long empresaId;
-    @JsonIgnore @Column(name = "arquivo_key", nullable = false, length = 40)
+    @JsonIgnore @Column(name = "arquivo_key", length = 40)
     private String arquivoKey;
     @Column(name = "nome_arquivo", nullable = false)
     private String nomeArquivo;
