@@ -1,5 +1,6 @@
 import { API_BASE_URL, DEMO_MODE } from './http';
 import { parseWorkspaceSseFrames } from './realtimeSse';
+import { clearAccessToken, getAccessToken } from './authToken';
 
 export type WorkspaceChange = {
   id: string;
@@ -43,7 +44,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 function dispatchSessionExpired() {
-  sessionStorage.removeItem('obra360_access_token');
+  clearAccessToken();
   window.dispatchEvent(new Event('obra360:session-expired'));
 }
 
@@ -81,7 +82,7 @@ export async function connectWorkspaceRealtime(signal: AbortSignal): Promise<voi
   let attempt = 0;
   let connectedOnce = false;
   while (!signal.aborted) {
-    const token = sessionStorage.getItem('obra360_access_token');
+    const token = getAccessToken();
     if (!token) return;
     try {
       const response = await fetch(`${API_BASE_URL}/v1/workspace/eventos`, {

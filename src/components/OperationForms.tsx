@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { API_BASE_URL, requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
+import { getAccessToken } from '../services/authToken';
 import { planningError, planningMinimum, localCalendarDate } from '../utils/planningDates';
 
 type Field = {
@@ -1151,7 +1152,7 @@ export function OperationForm({
 
 export async function downloadDocument(id: string, name: string) {
   const response = await fetch(`${API_BASE_URL}/v1/workspace/documentos/${id}/arquivo`, {
-    headers: { Authorization: `Bearer ${sessionStorage.getItem('obra360_access_token') || ''}` },
+    headers: { Authorization: `Bearer ${getAccessToken() || ''}` },
     signal: AbortSignal.timeout(30000),
   });
   if (!response.ok)

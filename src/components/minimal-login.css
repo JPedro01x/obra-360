@@ -192,6 +192,33 @@
   outline: 2px solid #f97316;
   outline-offset: 2px;
 }
+.minimal-login .login-remember label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.minimal-login .login-remember input {
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: #f97316;
+}
+.minimal-login .login-remember span {
+  display: grid;
+  gap: 4px;
+}
+.minimal-login .login-remember strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.minimal-login .login-remember small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
 .login-password {
   position: relative;
 }

@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { ApiError, DEMO_MODE, requestApi } from '../services/http';
+import { clearAccessToken, getAccessToken, setAccessToken } from '../services/authToken';
 import { connectWorkspaceRealtime } from '../services/realtime';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import './workspace.css';
@@ -153,6 +154,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
   const [setup, setSetup] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [rememberSession, setRememberSession] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -316,12 +318,12 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     try {
       await requestApi('/v1/workspace/minhas-sessoes/sair', { method: 'POST' });
     } catch (e) {
-      if (sessionStorage.getItem('obra360_access_token')) {
+      if (getAccessToken()) {
         setError('Não foi possível encerrar a sessão no servidor. Tente novamente.');
         return;
       }
     }
-    sessionStorage.removeItem('obra360_access_token');
+    clearAccessToken();
     navigationHistory.current = [];
     setSession(null);
     setSetupPlans({});
@@ -349,10 +351,13 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
       setError('Sua sessão expirou. Entre novamente para continuar.');
     };
     window.addEventListener('obra360:session-expired', expired);
-    if (sessionStorage.getItem('obra360_access_token')) {
+    if (getAccessToken()) {
       requestApi<Session>('/v1/workspace/sessao')
         .then(setSession)
-        .catch((e) => setError(e.message))
+        .catch((e) => {
+          clearAccessToken();
+          setError(e.message);
+        })
         .finally(() => setChecking(false));
     } else
       requestApi<{ necessaria: boolean }>('/v1/instalacao')
@@ -418,6 +423,8 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     setError('');
     setShowPassword(false);
     setBusy(true);
+    setChecking(true);
+    let tokenStored = false;
     try {
       const result = await requestApi<{ token: string }>('/v1/auth/login', {
         method: 'POST',
@@ -426,14 +433,18 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
           senha: password,
         }),
       });
-      sessionStorage.setItem('obra360_access_token', result.token);
+      setAccessToken(result.token, rememberSession);
+      tokenStored = true;
       const user = await requestApi<Session>('/v1/workspace/sessao');
       setSession(user);
       setPassword('');
       setPage(0);
       setActive('projetos');
+      setChecking(false);
     } catch (e) {
+      if (tokenStored) clearAccessToken();
       setError(e instanceof Error ? e.message : 'Não foi possível entrar.');
+      setChecking(false);
     } finally {
       setBusy(false);
     }
@@ -551,6 +562,20 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                   )}
                 </button>
               </div>
+              <div className="login-remember">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={rememberSession}
+                    disabled={busy}
+                    onChange={(event) => setRememberSession(event.target.checked)}
+                  />
+                  <span>
+                    <strong>Manter conectado neste dispositivo</strong>
+                    <small>Na próxima visita, tentaremos restaurar sua sessão.</small>
+                  </span>
+                </label>
+              </div>
               <button className="ws-primary" disabled={busy}>
                 {busy ? 'Entrando…' : 'Entrar na plataforma'}
                 <ArrowRight size={18} />
@@ -562,16 +587,23 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                 <GoogleSignIn
                   clientId={authConfiguration.googleClientId}
                   onSuccess={async (token) => {
+                    setError('');
+                    setChecking(true);
+                    let tokenStored = false;
                     try {
-                      sessionStorage.setItem('obra360_access_token', token);
+                      setAccessToken(token, rememberSession);
+                      tokenStored = true;
                       const user = await requestApi<Session>('/v1/workspace/sessao');
                       setSession(user);
                       setPassword('');
                       setShowPassword(false);
                       setActive('projetos');
                       setPage(0);
+                      setChecking(false);
                     } catch (e) {
+                      if (tokenStored) clearAccessToken();
                       setError((e as Error).message);
+                      setChecking(false);
                     }
                   }}
                 />
@@ -634,7 +666,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
               void logout();
             }}
             onSaved={() => {
-              sessionStorage.removeItem('obra360_access_token');
+              clearAccessToken();
               setSession(null);
               setPassword('');
               setShowPassword(false);

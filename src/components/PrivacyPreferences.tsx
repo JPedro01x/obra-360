@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { PrivacyPort, PrivacyPreference, PublicPrivacyInfo } from '../application/privacy/PrivacyPort';
+import { ObraLoading } from './ObraLoading';
 
 export function LegalLinks({ privacy }: { privacy: PrivacyPort }) {
   const [info, setInfo] = useState<PublicPrivacyInfo>();
@@ -63,6 +64,9 @@ export function PrivacyPreferences({ onAccepted, onExit, privacy }: {
     });
     return () => controller.abort();
   }, [onAccepted, privacy, retry]);
+
+  if (onAccepted && !saved && !message)
+    return <ObraLoading message="Carregando políticas e preferências de privacidade…" fullPage />;
 
   return <section className="ws-service-panel legal-preferences">
     <h1>{onAccepted ? 'Termos de Uso e Privacidade' : 'Preferências de privacidade'}</h1>

@@ -89,6 +89,10 @@ const sections: Section[] = [
       }),
       department,
       job,
+      f('perfilAcesso', 'Perfil de acesso à plataforma', {
+        options: ['COLABORADOR', 'ENGENHEIRO', 'GERENTE_OBRA', 'ARQUITETO', 'MESTRE_OBRA', 'ALMOXARIFE', 'FINANCEIRO', 'AUDITOR', 'INCORPORADOR', 'RH'],
+        value: 'COLABORADOR',
+      }),
       f('projetoObraId', 'Obra de alocação', { source: 'projetos', optional: true }),
       f('equipeId', 'Equipe de alocação', { source: 'equipes', optional: true }),
       f('usuarioId', 'Conta de acesso vinculada', { source: 'usuarios', optional: true }),
@@ -460,7 +464,9 @@ function RhModal({
           <div className="rh-fields">
             {fields
               .filter(
-                (field) => !(field.name === 'departamentoId' && values.tipo === 'DEPARTAMENTO'),
+                (field) =>
+                  !(field.name === 'departamentoId' && values.tipo === 'DEPARTAMENTO') &&
+                  !(field.name === 'perfilAcesso' && Boolean(values.usuarioId)),
               )
               .map((field) => (
                 <label key={field.name} className={field.type === 'textarea' ? 'rh-wide' : ''}>
@@ -503,10 +509,13 @@ function RhModal({
                               }
                             : undefined
                       }
-                      onChange={(value) =>
+                      onChange={(value, option) =>
                         setValues((v) => ({
                           ...v,
                           [field.name]: value,
+                          ...(field.name === 'cargoId' && option?.nome.toLocaleLowerCase('pt-BR').includes('engenh')
+                            ? { perfilAcesso: 'ENGENHEIRO' }
+                            : {}),
                           ...(field.name === 'departamentoId' ? { cargoId: '' } : {}),
                           ...(field.name === 'projetoObraId' ? { equipeId: '' } : {}),
                         }))
@@ -572,6 +581,11 @@ function RhModal({
                       Obrigatória para criar uma conta nova: mínimo 12 caracteres. O funcionário
                       deverá trocá-la no primeiro acesso. Se vincular uma conta existente, deixe em
                       branco.
+                    </small>
+                  )}
+                  {field.name === 'perfilAcesso' && (
+                    <small className="ws-help">
+                      Para um engenheiro aparecer como responsável do projeto, escolha ENGENHEIRO. Cargo profissional e permissão de acesso são campos diferentes; perfis de gestão só podem ser concedidos pelo super administrador.
                     </small>
                   )}
                 </label>

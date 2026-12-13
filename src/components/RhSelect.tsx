@@ -12,7 +12,7 @@ export function RhSelect({
 }: {
   field: { name: string; label: string; source?: string; optional?: boolean };
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, option?: HrOption) => void;
   disabled?: boolean;
   lookup: HrOptionsPort;
   context?: { param: string; value: string; label: string };
@@ -36,7 +36,7 @@ export function RhSelect({
       setOptions((current) => [...current.filter((option) => option.id !== created.id), created]);
       setQuery('');
       setNewOptionName('');
-      onChange(String(created.id));
+      onChange(String(created.id), created);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível cadastrar a opção.');
     } finally {
@@ -89,7 +89,7 @@ export function RhSelect({
         required={!field.optional}
         value={value}
         disabled={disabled || waiting || loading || !!error}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(e.target.value, options.find((option) => String(option.id) === e.target.value))}
       >
         <option value="">{field.optional ? 'Sem vínculo' : 'Selecione…'}</option>
         {value && !options.some((o) => String(o.id) === value) && (

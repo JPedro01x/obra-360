@@ -1,3 +1,4 @@
+import { clearAccessToken, getAccessToken } from './authToken';
 const env = (import.meta as ImportMeta & { env: Record<string, string> }).env;
 export const DEMO_MODE = env.VITE_USE_MOCK === 'true';
 export const API_BASE_URL = (env.VITE_API_URL || '/api').replace(/\/$/, '');
@@ -25,7 +26,7 @@ export async function requestApi<T>(
   );
   if (options.body && !(options.body instanceof FormData))
     headers.set('Content-Type', 'application/json');
-  const token = sessionStorage.getItem('obra360_access_token');
+  const token = getAccessToken();
   const publicEndpoint = [
     '/v1/auth/login',
     '/v1/auth/aceitar-convite',
@@ -49,8 +50,8 @@ export async function requestApi<T>(
       signal: controller.signal,
     });
     if (!response.ok) {
-      if (response.status === 401 && token && headers.has('Authorization') && sessionStorage.getItem('obra360_access_token') === token) {
-        sessionStorage.removeItem('obra360_access_token');
+      if (response.status === 401 && token && headers.has('Authorization') && getAccessToken() === token) {
+        clearAccessToken();
         window.dispatchEvent(new Event('obra360:session-expired'));
       }
       const messages: Record<number, string> = {

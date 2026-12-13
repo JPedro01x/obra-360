@@ -11,7 +11,7 @@ public interface AcessoFuncionarioPort {
         boolean vinculadoAOutroFuncionario(Long funcionarioId, Long usuarioId);
         String perfilDoAutor(Long autorId);
         boolean emailOcupado(String email);
-        Conta criarColaborador(Long empresaId, String nome, String email, String senhaInicial, Long autorId);
+        Conta criarColaborador(Long empresaId, String nome, String email, String senhaInicial, String perfil, Long autorId);
         void desativar(Long id, Long autorId);
     }
 

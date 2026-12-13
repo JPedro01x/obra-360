@@ -7,6 +7,7 @@ import { PrivacyPreferences } from './PrivacyPreferences';
 import { privacyApi } from '../services/privacyApi';
 import { CompanyExport } from './CompanyExport';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
+import { clearAccessToken, getAccessToken } from '../services/authToken';
 
 type Session = { id: string; criadoEm: string; expiraEm: string; atual: boolean };
 type Ticket = {
@@ -38,7 +39,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
     setRevision((value) => value + 1);
   };
   useEffect(() => {
-    if (!sessionStorage.getItem('obra360_access_token')) return;
+    if (!getAccessToken()) return;
     const controller = new AbortController();
     requestApi<Session[]>('/v1/workspace/minhas-sessoes', { signal: controller.signal })
       .then((sessions) => { if (!controller.signal.aborted) setSessions(sessions); })
@@ -75,7 +76,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
     setMessage('');
     try {
       await action();
-      if (sessionStorage.getItem('obra360_access_token')) await load();
+      if (getAccessToken()) await load();
     } catch (e) {
       setMessage((e as Error).message);
       if (e instanceof ApiError && e.status === 409) setRevision((value) => value + 1);
@@ -119,7 +120,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
         onClick={() =>
           run(async () => {
             await requestApi('/v1/workspace/minhas-sessoes', { method: 'DELETE' });
-            sessionStorage.removeItem('obra360_access_token');
+            clearAccessToken();
             window.dispatchEvent(new Event('obra360:session-expired'));
           })
         }

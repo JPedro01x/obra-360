@@ -58,8 +58,8 @@ public class AcessoFuncionarioJpaAdapter implements AcessoFuncionarioPort {
         }
 
         @Override
-        public Conta criarColaborador(Long empresaId, String nome, String email, String senhaInicial, Long autorId) {
-            var user = UsuarioEntity.builder().empresaId(empresaId).nome(nome).email(email).perfil("COLABORADOR")
+        public Conta criarColaborador(Long empresaId, String nome, String email, String senhaInicial, String perfil, Long autorId) {
+            var user = UsuarioEntity.builder().empresaId(empresaId).nome(nome).email(email).perfil(perfil)
                 .ativo(true).senhaHash(encoder.encode(senhaInicial)).exigeTrocaSenha(true).build();
             em.persist(user);
             operations.audit("RH_CRIAR_ACESSO", "usuario", user.getId(), autorId);

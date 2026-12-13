@@ -7,6 +7,8 @@ import java.util.Set;
 
 public final class AcessoFuncionarioService {
     private static final Set<String> PERFIS_EXTERNOS = Set.of("CLIENTE", "FORNECEDOR", "CORRETOR", "LOCADOR_MAQUINAS", "INVESTIDOR");
+    private static final Set<String> PERFIS_FUNCIONARIO = Set.of("COLABORADOR", "RH", "GERENTE_OBRA", "ENGENHEIRO",
+            "ARQUITETO", "MESTRE_OBRA", "ALMOXARIFE", "FINANCEIRO", "AUDITOR", "INCORPORADOR");
     private final AcessoFuncionarioPort port;
     private final LicencaService licenses;
 
@@ -34,7 +36,8 @@ public final class AcessoFuncionarioService {
 
     public record Provision(Long usuarioId, InitialAccess initial) {}
 
-    public Provision provision(Long empresaId, Long existingId, Long employeeId, String name, String email, String initialPassword, Long actor) {
+    public Provision provision(Long empresaId, Long existingId, Long employeeId, String name, String email,
+                               String initialPassword, String requestedProfile, Long actor) {
         return port.emTransacao(tx -> {
             if (existingId != null) {
                 var user = tx.bloquearConta(existingId);
@@ -53,6 +56,12 @@ public final class AcessoFuncionarioService {
 
             if (email == null || !email.trim().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+"))
                 throw new Falha(Codigo.INVALIDO, "Informe o e-mail do funcionário para criar o login.");
+            String profile = requestedProfile == null || requestedProfile.isBlank() ? "COLABORADOR" : requestedProfile;
+            if (!PERFIS_FUNCIONARIO.contains(profile))
+                throw new Falha(Codigo.INVALIDO, "Perfil de acesso inválido para funcionário.");
+            String actorProfile = tx.perfilDoAutor(actor);
+            if (!"COLABORADOR".equals(profile) && !"SUPER_ADMIN".equals(actorProfile))
+                throw new Falha(Codigo.PROIBIDO, "Somente o super administrador pode conceder um perfil de gestão ao criar o acesso.");
             String login = email.trim().toLowerCase(Locale.ROOT);
             if (initialPassword == null || initialPassword.length() < 12
                 || initialPassword.getBytes(StandardCharsets.UTF_8).length > 72) {
@@ -62,7 +71,8 @@ public final class AcessoFuncionarioService {
             if (tx.emailOcupado(login))
                 throw new Falha(Codigo.CONFLITO, "E-mail já utilizado. Vincule a conta existente ou informe outro e-mail.");
             String nome = name.trim();
-            var user = tx.criarColaborador(empresaId, nome.substring(0, Math.min(nome.length(), 100)), login, initialPassword, actor);
+            var user = tx.criarColaborador(empresaId, nome.substring(0, Math.min(nome.length(), 100)), login,
+                    initialPassword, profile, actor);
             return new Provision(user.id(), new InitialAccess(user.id(), login, user.perfil()));
         });
     }
