@@ -111,6 +111,14 @@ document=$(https "${auth[@]}" -F "projetoObraId=$project" -F titulo=Restauracao 
   -F "arquivo=@$work/original.txt" "$api/workspace/documentos" | jq -er .id)
 echo 'Aplicação e arquivo gravados por HTTPS.'
 
+# Recreate the application container while retaining its named data volume.
+stack up -d --no-build --no-deps --force-recreate app
+start_https
+token=$(login)
+https -H "Authorization: Bearer $token" "$api/workspace/documentos/$document/arquivo" > "$work/apos-recriar.txt"
+cmp "$work/original.txt" "$work/apos-recriar.txt"
+echo 'Documento preservado após recriar o contêiner da aplicação.'
+
 npm run backup:production -- --janela-de-manutencao
 backup_dirs=("$OBRA360_BACKUP_DIR"/*/)
 [[ ${#backup_dirs[@]} == 1 && -d ${backup_dirs[0]} ]]
