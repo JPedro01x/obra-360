@@ -28,14 +28,13 @@ test('COLABORADOR: first password, personal portal, restricted access and logout
   const department = await create('estrutura', { tipo: 'DEPARTAMENTO', nome: `Depto ${suffix}`, ativo: true });
   const job = await create('estrutura', { tipo: 'CARGO', nome: `Cargo ${suffix}`, departamentoId: department.id, ativo: true });
   const email = `staff-${suffix}@role-audit.test.invalid`;
-  const initialPassword = 'SenhaInicialAuditoria@12345';
   const employee = await create('funcionarios', {
     matricula: `AUD-${suffix}`, nome: 'Funcionário sintético da auditoria', cpf: '52998224725',
-    email, senhaInicial: initialPassword, admissao: localCalendarDate(), vinculo: 'CLT', departamentoId: department.id,
+    email, admissao: localCalendarDate(), vinculo: 'CLT', departamentoId: department.id,
     cargoId: job.id, salarioBase: 2500, jornadaSemanalMinutos: 2640,
   });
   expect(employee.acessoInicial.perfil).toBe('COLABORADOR');
-  expect(JSON.stringify(employee)).not.toContain(initialPassword);
+  const initialPassword = employee.acessoInicial.senha;
   const personalPassword = 'SenhaPessoalAuditoria@12345';
   async function enter(password: string) {
     await page.getByLabel('E-mail corporativo', { exact: true }).fill(email);

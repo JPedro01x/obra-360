@@ -1,37 +1,41 @@
 package br.com.obra360.application.usecase;
 
-import br.com.obra360.application.exception.PortalColaboradorException;
-import br.com.obra360.application.port.out.PortalColaboradorPort;
+import br.com.obra360.application.model.PortalColaborador;
+import br.com.obra360.application.port.out.PortalColaboradorReadPort;
+
 import java.util.List;
+import java.util.Optional;
 
 public class ConsultarPortalColaborador {
-    private final PortalColaboradorPort port;
+    private final PortalColaboradorReadPort consultas;
 
-    public ConsultarPortalColaborador(PortalColaboradorPort port) {
-        this.port = port;
+    public ConsultarPortalColaborador(PortalColaboradorReadPort consultas) {
+        this.consultas = consultas;
     }
 
-    public PortalColaboradorPort.Perfil perfil(Long empresaId, Long usuarioId) {
-        return port.consultarPerfil(empresaId, usuarioId)
-                .orElseThrow(() -> naoEncontrado("Cadastro funcional ativo não encontrado para esta conta."));
+    public Optional<PortalColaborador.Perfil> perfil(long usuarioId, long empresaId) {
+        validarIdentidade(usuarioId, empresaId);
+        return consultas.perfil(empresaId, usuarioId);
     }
 
-    public PortalColaboradorPort.PaginaPontos pontos(Long empresaId, Long usuarioId, int page) {
-        if (page < 0 || page > 100_000)
-            throw new PortalColaboradorException(PortalColaboradorException.Codigo.INVALIDO, "Página inválida.");
-        return port.listarPontos(empresaId, usuarioId, page, 25);
+    public Optional<PortalColaborador.PaginaPonto> ponto(long usuarioId, long empresaId, int page) {
+        validarIdentidade(usuarioId, empresaId);
+        if (page < 0 || page > 100_000) throw new IllegalArgumentException("Página inválida.");
+        return consultas.ponto(empresaId, usuarioId, page);
     }
 
-    public List<PortalColaboradorPort.Folha> folhas(Long empresaId, Long usuarioId) {
-        return port.listarFolhas(empresaId, usuarioId, 120);
+    public Optional<List<PortalColaborador.FolhaResumo>> folhas(long usuarioId, long empresaId) {
+        validarIdentidade(usuarioId, empresaId);
+        return consultas.folhas(empresaId, usuarioId);
     }
 
-    public PortalColaboradorPort.Demonstrativo demonstrativo(Long empresaId, Long usuarioId, Long folhaId) {
-        return port.consultarDemonstrativo(empresaId, usuarioId, folhaId)
-                .orElseThrow(() -> naoEncontrado("Demonstrativo não encontrado."));
+    public Optional<PortalColaborador.Demonstrativo> demonstrativo(long usuarioId, long empresaId, long folhaId) {
+        validarIdentidade(usuarioId, empresaId);
+        if (folhaId < 1) throw new IllegalArgumentException("Folha inválida.");
+        return consultas.demonstrativo(empresaId, usuarioId, folhaId);
     }
 
-    private PortalColaboradorException naoEncontrado(String mensagem) {
-        return new PortalColaboradorException(PortalColaboradorException.Codigo.NAO_ENCONTRADO, mensagem);
+    private void validarIdentidade(long usuarioId, long empresaId) {
+        if (usuarioId < 1 || empresaId < 1) throw new IllegalArgumentException("Usuário e empresa devem ser válidos.");
     }
 }

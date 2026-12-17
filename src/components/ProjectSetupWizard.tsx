@@ -1,13 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Circle, ExternalLink, RefreshCw, X } from 'lucide-react';
-import type { ExistingTeam, ProjectSetupPort, SetupOptions, Step, StepKey, Summary } from '../application/projects/ProjectSetupPort';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-import { PlannedMaterials } from './PlannedMaterials';
-import type { PlannedMaterialsPort } from '../application/materials/PlannedMaterialsPort';
-
+import { PlannedMaterials, type PlannedMaterial } from './PlannedMaterials';
 import { createOperations, rowOperations, type OperationDefinition } from './OperationForms';
 
+type StepKey = 'responsaveis' | 'equipe' | 'materiais' | 'cronograma' | 'planta2d' | 'cliente';
+type Step = { etapa: StepKey; status: 'PENDENTE' | 'CONCLUIDA' | 'NAO_SE_APLICA'; quantidade: number; motivoDispensa?: string };
+type Summary = { etapas: Step[]; inicio?: string; entrega?: string;
+  cronograma: (Record<string, unknown> & { id: number; nomeEtapa: string; dataInicioPrevista: string; dataFimPrevista: string })[];
+  equipes: (Record<string, unknown> & { id: number; nomeEquipe: string })[];
+  modelos: { id: number; nome: string }[];
+  clientes?: { id: number; nome: string; unidade: string; unidadeId: number }[];
+  materiais: PlannedMaterial[] };
+type ExistingTeam = { id: number; nome: string; obra: string };
 const dateLabel = (value?: string) => value ? value.split('-').reverse().join('/') : 'Não informada';
+type SetupOptions = { funcionarios: { id: number; nome: string; equipeId: number; vinculado: boolean }[]; equipes: { id: number; nome: string }[] };
 const labels: Record<StepKey, string> = {
   responsaveis: 'Responsáveis e funcionários', equipe: 'Equipe da obra', materiais: 'Materiais',
   cronograma: 'Prazo e cronograma', planta2d: 'Planta 2D', cliente: 'Cliente e acesso à unidade',
@@ -17,11 +25,9 @@ const destinations: Partial<Record<StepKey, string>> = {
 };
 const waivableSteps: StepKey[] = ['materiais', 'planta2d', 'cliente'];
 
-export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpenModeler, plan, onPlanChange, onClientAccess, onOperation, onChanged, setup, materials }: {
+export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpenModeler, plan, onPlanChange, onClientAccess, onOperation, onChanged }: {
   projectId: number; role: string; onClose: () => void; onNavigate: (page: string) => void;
   onOpenModeler: (projectId: number, modelId: number, file?: File) => void; onChanged: () => void;
-  setup: ProjectSetupPort;
-  materials: PlannedMaterialsPort;
   plan?: File;
   onPlanChange: (file?: File) => Promise<void>;
   onClientAccess: (entry?: { id: number; unidade: string }) => void;
@@ -36,8 +42,8 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
   const [selectedTeam, setSelectedTeam] = useState('');
   const [reason, setReason] = useState('');
   const [savingAssignment, setSavingAssignment] = useState(false);
-  const [openWaivers, setOpenWaivers] = useState<Partial<Record<StepKey, boolean>>>({});
-  const [waiverReasons, setWaiverReasons] = useState<Partial<Record<StepKey, string>>>({});
+  const [waiverStep, setWaiverStep] = useState<StepKey | null>(null);
+  const [waiverReason, setWaiverReason] = useState('');
   const [savingWaiver, setSavingWaiver] = useState(false);
   const canManage = ['SUPER_ADMIN', 'GERENTE_OBRA', 'ENGENHEIRO', 'INCORPORADOR'].includes(role);
   const [openingModel, setOpeningModel] = useState(false);
@@ -50,71 +56,62 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
   const [copyingTeam, setCopyingTeam] = useState(false);
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    try { setSummary(await setup.summary(projectId)); }
+    try { setSummary(await requestApi<Summary>(`/v1/workspace/projetos/${projectId}/configuracao`)); }
     catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
-  }, [projectId, setup, workspaceRevision]);
+  }, [projectId, workspaceRevision]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     if (!canManageTeam) return;
     const controller = new AbortController();
-    setup.existingTeams(projectId, controller.signal)
+    requestApi<ExistingTeam[]>(`/v1/workspace/projetos/${projectId}/configuracao/equipes-disponiveis`, { signal: controller.signal })
       .then(setExistingTeams).catch((e) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
-  }, [canManageTeam, projectId, setup, workspaceRevision]);
+  }, [canManageTeam, projectId, workspaceRevision]);
   async function copyTeam() {
     if (!sourceTeam || copyingTeam) return;
     setCopyingTeam(true); setError('');
     try {
-      await setup.copyTeam(projectId, sourceTeam);
+      await requestApi(`/v1/workspace/projetos/${projectId}/configuracao/equipes/${sourceTeam}`, { method: 'POST' });
       setSourceTeam('');
-      if (canManage) setOptions(await setup.options(projectId));
+      if (canManage) setOptions(await requestApi<SetupOptions>(`/v1/workspace/projetos/${projectId}/configuracao/opcoes`));
       await load(); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setCopyingTeam(false); }
   }
   useEffect(() => {
     if (!canManage) return;
-    setup.options(projectId).then(setOptions).catch((e) => setError((e as Error).message));
-  }, [canManage, projectId, setup, workspaceRevision]);
+    requestApi<SetupOptions>(`/v1/workspace/projetos/${projectId}/configuracao/opcoes`).then(setOptions).catch((e) => setError((e as Error).message));
+  }, [canManage, projectId, workspaceRevision]);
   const saveAssignments = async () => {
     if (!selectedEmployees.length || reason.trim().length < 5) return;
     setSavingAssignment(true); setError('');
     try {
-      await setup.assignEmployees(projectId, selectedTeam ? Number(selectedTeam) : null, selectedEmployees.map((funcionarioId) => ({ funcionarioId })), reason.trim());
+      await requestApi(`/v1/workspace/projetos/${projectId}/responsaveis`, { method: 'PUT', body: JSON.stringify({ equipeId: selectedTeam ? Number(selectedTeam) : null, funcionarios: selectedEmployees.map((funcionarioId) => ({ funcionarioId })), motivo: reason.trim() }) });
       setSelectedEmployees([]); setReason(''); await load();
-      const updated = await setup.options(projectId); setOptions(updated); onChanged();
+      const updated = await requestApi<SetupOptions>(`/v1/workspace/projetos/${projectId}/configuracao/opcoes`); setOptions(updated); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setSavingAssignment(false); }
   };
   const saveWaiver = async (step: StepKey) => {
-    const justification = waiverReasons[step]?.trim() || '';
-    if (justification.length < 5) return;
+    if (waiverReason.trim().length < 5) return;
     setSavingWaiver(true); setError('');
     try {
-      await setup.waive(projectId, step, justification);
-      setSummary((current) => current ? {
-        ...current,
-        etapas: current.etapas.map((item) => item.etapa === step
-          ? { ...item, status: 'NAO_SE_APLICA', motivoDispensa: justification }
-          : item),
-      } : current);
-      setOpenWaivers((current) => ({ ...current, [step]: false }));
-      setWaiverReasons((current) => ({ ...current, [step]: '' }));
-      await load(); onChanged();
+      await requestApi(`/v1/workspace/projetos/${projectId}/configuracao/${step}/dispensa`, { method: 'PUT', body: JSON.stringify({ justificativa: waiverReason.trim() }) });
+      setWaiverStep(null); setWaiverReason(''); await load(); onChanged();
     } catch (e) { setError((e as Error).message); }
     finally { setSavingWaiver(false); }
   };
   const statusText = (step: Step) => step.status === 'CONCLUIDA' ? `Concluída · ${step.quantidade} registro(s)` : step.status === 'NAO_SE_APLICA' ? `Não se aplica · ${step.motivoDispensa}` : 'Pendente';
   const mayOpenModule = (step: StepKey) => step === 'equipe' ? canManageTeam : step === 'materiais' ? canManageMaterials : step === 'cronograma' ? canManageSchedule : canManage;
-  const canPrepare3D = !!plan;
+  const readyFor3D = !!plan && summary?.etapas.length === 6 && summary.etapas.every((step) => step.etapa === 'planta2d' || step.status !== 'PENDENTE');
   const openModeler = async () => {
-    if (!canPrepare3D || !plan || openingModel) return;
+    if (!readyFor3D || !plan || openingModel) return;
     setOpeningModel(true); setError('');
     try {
       const name = window.prompt('Nome do novo modelo', plan.name.replace(/\.[^.]+$/, '').slice(0, 100))?.trim();
       if (!name) return;
-      const model = await setup.createModel(projectId, name);
+      const model = await requestApi<{ id: number }>('/v1/workspace/modelador/modelos', { method: 'POST', body: JSON.stringify({ projetoObraId: projectId, nome: name }) });
       onOpenModeler(projectId, model.id, plan);
     } catch (e) { setError((e as Error).message); }
     finally { setOpeningModel(false); }
@@ -153,7 +150,7 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
             <p>Início: {dateLabel(summary?.inicio)} · Entrega prevista: {dateLabel(summary?.entrega)}</p>
             {!!summary?.cronograma?.length && <ul className="ws-setup-saved">{summary.cronograma.map((entry) => <li key={entry.id}><span>{entry.nomeEtapa}: {dateLabel(entry.dataInicioPrevista)} a {dateLabel(entry.dataFimPrevista)}</span><div>{editSaved('cronograma', entry)}</div></li>)}</ul>}
           </div>}
-          {step.etapa === 'materiais' && <div className="ws-setup-assignment"><PlannedMaterials materials={materials} projectId={projectId} items={summary?.materiais ?? []} canManage={canManageMaterials} onSaved={() => { void load(); onChanged(); }} /></div>}
+          {step.etapa === 'materiais' && <div className="ws-setup-assignment"><PlannedMaterials projectId={projectId} items={summary?.materiais ?? []} canManage={canManageMaterials} onSaved={() => { void load(); onChanged(); }} /></div>}
           {step.etapa === 'planta2d' && canEditModel && <div className="ws-setup-assignment">
             <label>Adicionar planta PDF ou imagem<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(event) => {
               const file = event.currentTarget.files?.[0];
@@ -167,6 +164,7 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
               event.currentTarget.value = '';
             }} /></label>
             {plan && <><p>{plan.name} · rascunho da planta</p><button type="button" className="ws-secondary" onClick={() => void onPlanChange(undefined).catch(() => setError('Não foi possível remover o rascunho salvo.'))}>Remover seleção</button></>}
+            {plan && !readyFor3D && <p className="ws-help">Falta concluir: {summary?.etapas.filter((item) => item.etapa !== 'planta2d' && item.status === 'PENDENTE').map((item) => labels[item.etapa]).join(', ')}.</p>}
             <p className="ws-help">Complete as demais etapas ou registre as dispensas aplicáveis. Depois, calibre a planta e confirme as paredes no modelador.</p>
           </div>}
           {step.etapa === 'planta2d' && !!summary?.modelos?.length && <ul className="ws-setup-saved">{summary.modelos.map((model) => <li key={model.id}>{model.nome}{canEditModel && <button className="ws-secondary" onClick={() => onOpenModeler(projectId, model.id)}>Editar planta</button>}</li>)}</ul>}
@@ -182,12 +180,12 @@ export function ProjectSetupWizard({ projectId, role, onClose, onNavigate, onOpe
             </> : <span className="ws-help">Cadastre funcionários no RH; apenas nomes e IDs necessários à alocação são consultados.</span>}
           </div>}
           {step.status === 'PENDENTE' && waivableSteps.includes(step.etapa) && (step.etapa === 'cliente' ? role === 'SUPER_ADMIN' : canManage) && <div className="ws-setup-waiver">
-            {openWaivers[step.etapa] ? <><label>Justificativa para {labels[step.etapa]}<input value={waiverReasons[step.etapa] ?? ''} maxLength={300} onChange={(event) => setWaiverReasons((current) => ({ ...current, [step.etapa]: event.target.value }))} placeholder="Explique por que a etapa não se aplica" /></label><span className="ws-help">A etapa só será dispensada depois de confirmar esta justificativa. Ela permanece aberta mesmo ao abrir outra dispensa.</span><button type="button" className="ws-secondary" disabled={savingWaiver || (waiverReasons[step.etapa] ?? '').trim().length < 5} onClick={() => void saveWaiver(step.etapa)}>{savingWaiver ? 'Salvando…' : 'Confirmar dispensa'}</button><button type="button" className="ws-secondary" onClick={() => setOpenWaivers((current) => ({ ...current, [step.etapa]: false }))}>Cancelar</button></> : <button type="button" className="ws-secondary" onClick={() => setOpenWaivers((current) => ({ ...current, [step.etapa]: true }))}>Marcar como não aplicável</button>}
+            {waiverStep === step.etapa ? <><label>Justificativa<input value={waiverReason} maxLength={300} onChange={(event) => setWaiverReason(event.target.value)} placeholder="Explique por que a etapa não se aplica" /></label><button className="ws-secondary" disabled={savingWaiver || waiverReason.trim().length < 5} onClick={() => void saveWaiver(step.etapa)}>{savingWaiver ? 'Salvando…' : 'Confirmar dispensa'}</button><button className="ws-secondary" onClick={() => { setWaiverStep(null); setWaiverReason(''); }}>Cancelar</button></> : <button className="ws-secondary" onClick={() => setWaiverStep(step.etapa)}>Marcar como não aplicável</button>}
           </div>}
         </article>)}
         {!summary?.etapas?.length && !loading && <p>Não foi possível carregar as etapas desta obra.</p>}
       </div>}
-      <footer className="ws-setup-footer"><span>O estoque começa sem saldo; registre recebimentos no fluxo de movimentação.</span><div>{plan && canEditModel && <p className="ws-help" role="status">A planta pode ser preparada em 3D agora. As demais etapas podem ser concluídas depois.</p>}<button type="button" className="ws-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16}/> Atualizar</button><button type="button" className="ws-secondary" onClick={() => { onChanged(); onClose(); }}>Concluir depois</button>{plan && canEditModel && <button type="button" className="ws-primary" disabled={openingModel} onClick={() => void openModeler()}>{openingModel ? 'Abrindo…' : 'Concluir e preparar 3D'}</button>}</div></footer>
+      <footer className="ws-setup-footer"><span>O estoque começa sem saldo; registre recebimentos no fluxo de movimentação.</span><div><button className="ws-secondary" onClick={() => void load()} disabled={loading}><RefreshCw size={16}/> Atualizar</button><button className="ws-secondary" onClick={() => { onChanged(); onClose(); }}>Concluir depois</button>{plan && canEditModel && <button className="ws-primary" disabled={!readyFor3D || openingModel || loading} onClick={() => void openModeler()}>{openingModel ? 'Abrindo…' : 'Concluir e preparar 3D'}</button>}</div></footer>
     </section>
   </div>;
 }

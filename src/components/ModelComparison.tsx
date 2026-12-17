@@ -1,14 +1,71 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { ModelHistoryPort } from '../application/bim/ModelHistoryPort';
+import { requestApi } from '../services/http';
 import {
+  anchor,
   type ModelDocument,
   type ModelDraft,
+  type ModelElement,
   type SavedModel,
-} from '../domain/bim/modelGeometry';
-import { changesOnFloor, type PlanChange } from '../domain/bim/modelComparison';
-import { ModelPlan, planChanges } from './ModelPlan';
+} from '../services/modelGeometry';
+import { ModelPlan, planChanges, type PlanChange } from './ModelPlan';
 
 const ignore = () => {};
+
+function changed(
+  before: ModelElement,
+  after: ModelElement,
+  bank: ModelDocument,
+  draft: ModelDocument,
+) {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof ModelElement>;
+  return (
+    [...keys].some((key) => key !== 'malhaIfc' && (before[key] ?? null) !== (after[key] ?? null)) ||
+    (before.tipo === 'MALHA_IFC' && after.tipo === 'MALHA_IFC' &&
+      (before.malhaIfc?.positionsBase64 !== after.malhaIfc?.positionsBase64 ||
+        before.malhaIfc?.indicesBase64 !== after.malhaIfc?.indicesBase64 ||
+        JSON.stringify(before.malhaIfc?.plantaXZ) !== JSON.stringify(after.malhaIfc?.plantaXZ) ||
+        before.malhaIfc?.sourceType !== after.malhaIfc?.sourceType ||
+        before.malhaIfc?.sourceGlobalId !== after.malhaIfc?.sourceGlobalId ||
+        before.malhaIfc?.sourceExpressId !== after.malhaIfc?.sourceExpressId ||
+        before.malhaIfc?.sourceName !== after.malhaIfc?.sourceName)) ||
+    JSON.stringify(anchor(before, bank.elementos)) !==
+      JSON.stringify(anchor(after, draft.elementos))
+  );
+}
+
+function changesOnFloor(bank: ModelDocument | undefined, draft: ModelDocument, floorId: string) {
+  const before = new Map<string, PlanChange>();
+  const after = new Map<string, PlanChange>();
+  const counts = { added: 0, removed: 0, modified: 0 };
+  if (!bank) return { before, after, counts };
+  const from = new Map(
+    bank.elementos
+      .filter((element) => element.pavimentoId === floorId)
+      .map((element) => [element.id, element]),
+  );
+  const to = new Map(
+    draft.elementos
+      .filter((element) => element.pavimentoId === floorId)
+      .map((element) => [element.id, element]),
+  );
+  for (const [id, element] of from) {
+    const next = to.get(id);
+    if (!next) {
+      before.set(id, 'removed');
+      counts.removed++;
+    } else if (changed(element, next, bank, draft)) {
+      before.set(id, 'modified');
+      after.set(id, 'modified');
+      counts.modified++;
+    }
+  }
+  for (const id of to.keys()) {
+    if (from.has(id)) continue;
+    after.set(id, 'added');
+    counts.added++;
+  }
+  return { before, after, counts };
+}
 
 function ComparisonPlan({
   document,
@@ -52,12 +109,10 @@ export function ModelComparison({
   modelId,
   draft,
   onClose,
-  history,
 }: {
   modelId: number;
   draft: ModelDraft;
   onClose: () => void;
-  history: ModelHistoryPort;
 }) {
   const [saved, setSaved] = useState<SavedModel>();
   const [error, setError] = useState('');
@@ -65,7 +120,13 @@ export function ModelComparison({
   const [fit, setFit] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    history.savedModel(modelId, controller.signal)
+    requestApi<SavedModel>(
+      `/v1/workspace/modelador/modelos/${modelId}`,
+      {
+        signal: controller.signal,
+      },
+      45000,
+    )
       .then((result) => {
         if (!controller.signal.aborted) setSaved(result);
       })
@@ -73,7 +134,7 @@ export function ModelComparison({
         if (!controller.signal.aborted) setError(failure.message);
       });
     return () => controller.abort();
-  }, [history, modelId]);
+  }, [modelId]);
   const floors = new Map(saved?.documento.pavimentos.map((floor) => [floor.id, floor.nome]));
   for (const floor of draft.documento.pavimentos) {
     if (!floors.has(floor.id)) floors.set(floor.id, floor.nome);

@@ -1,4 +1,4 @@
-import { modelRoles } from '../../domain/bim/modelGeometry';
+import { modelRoles } from '../../services/modelGeometry';
 import { internal, privileged, resources } from './resources';
 
 /** Frontend navigation policy. API authorization remains the security boundary. */

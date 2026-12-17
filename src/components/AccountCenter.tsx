@@ -2,12 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ApiError, requestApi } from '../services/http';
 import { UserInvitations } from './UserInvitations';
 import { LicenseUsage } from './LicenseUsage';
-import { licenseUsageApi } from '../services/licenseUsageApi';
 import { PrivacyPreferences } from './PrivacyPreferences';
-import { privacyApi } from '../services/privacyApi';
 import { CompanyExport } from './CompanyExport';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-import { clearAccessToken, getAccessToken } from '../services/authToken';
 
 type Session = { id: string; criadoEm: string; expiraEm: string; atual: boolean };
 type Ticket = {
@@ -39,7 +36,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
     setRevision((value) => value + 1);
   };
   useEffect(() => {
-    if (!getAccessToken()) return;
+    if (!sessionStorage.getItem('obra360_access_token')) return;
     const controller = new AbortController();
     requestApi<Session[]>('/v1/workspace/minhas-sessoes', { signal: controller.signal })
       .then((sessions) => { if (!controller.signal.aborted) setSessions(sessions); })
@@ -76,7 +73,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
     setMessage('');
     try {
       await action();
-      if (getAccessToken()) await load();
+      if (sessionStorage.getItem('obra360_access_token')) await load();
     } catch (e) {
       setMessage((e as Error).message);
       if (e instanceof ApiError && e.status === 409) setRevision((value) => value + 1);
@@ -87,10 +84,10 @@ export function AccountCenter({ admin }: { admin: boolean }) {
   return (
     <div className="ws-service-panel ws-account-center">
       <h1>Conta e atendimento</h1>
-      <PrivacyPreferences privacy={privacyApi} />
+      <PrivacyPreferences />
       {message && <p role="status">{message}</p>}
       {admin && <UserInvitations />}
-      {admin && <LicenseUsage license={licenseUsageApi} />}
+      {admin && <LicenseUsage />}
       {admin && <CompanyExport />}
       <h2>Sessões ativas</h2>
       <p>Ao encerrar uma sessão, seu token deixa de funcionar imediatamente no servidor.</p>
@@ -120,7 +117,7 @@ export function AccountCenter({ admin }: { admin: boolean }) {
         onClick={() =>
           run(async () => {
             await requestApi('/v1/workspace/minhas-sessoes', { method: 'DELETE' });
-            clearAccessToken();
+            sessionStorage.removeItem('obra360_access_token');
             window.dispatchEvent(new Event('obra360:session-expired'));
           })
         }
@@ -213,11 +210,10 @@ export function AccountCenter({ admin }: { admin: boolean }) {
                 e.preventDefault();
                 const values = new FormData(e.currentTarget);
                 run(async () => {
-                  const updated = await requestApi<Ticket>(`/v1/workspace/atendimento/${t.id}`, {
+                  await requestApi(`/v1/workspace/atendimento/${t.id}`, {
                     method: 'PATCH',
                     body: JSON.stringify({ ...Object.fromEntries(values), versao: t.versao }),
                   });
-                  setTickets((items) => items.map((item) => item.id === updated.id ? updated : item));
                 });
               }}
             >

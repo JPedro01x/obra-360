@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import type { ModelDraft } from '../domain/bim/modelGeometry';
-import { copyDraft } from '../domain/bim/modelGeometry';
-import { connectWalls, dimensionGeometry, upgrade, wallEnds } from '../domain/bim/planTopology';
-import { detectRooms, matchRoom, refreshRoomLabels } from '../domain/bim/planRooms';
+import type { ModelDraft } from '../services/modelGeometry';
+import { copyDraft } from '../services/modelGeometry';
+import { connectWalls, dimensionGeometry, upgrade, wallEnds } from '../services/planTopology';
+import { detectRooms, matchRoom, refreshRoomLabels } from '../services/planRooms';
 import { openPrintSheet, sheetLayout, SheetSettings } from './PlanSheet';
 
 export function PlanTools({

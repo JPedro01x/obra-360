@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import type { IntegrationStatus, IntegrationsPort } from '../application/integrations/IntegrationsPort';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import { MensageriaPanel } from './MensageriaPanel';
 import type { IfcReadResult } from '../services/RealIfcParser';
-export function IntegrationHub({ role, integrations }: { role: string; integrations: IntegrationsPort }) {
+interface Status {
+  armazenamento: string;
+  iaConfigurada: boolean;
+  emailConfigurado: boolean;
+  googleConfigurado: boolean;
+  sefazConfigurada: boolean;
+}
+export function IntegrationHub({ role }: { role: string }) {
   const workspaceRevision = useWorkspaceRefresh();
-  const [status, setStatus] = useState<IntegrationStatus | null>(null),
+  const [status, setStatus] = useState<Status | null>(null),
     [error, setError] = useState(''),
     [question, setQuestion] = useState(''),
     [answer, setAnswer] = useState(''),
@@ -15,7 +22,7 @@ export function IntegrationHub({ role, integrations }: { role: string; integrati
     [fiscal, setFiscal] = useState<Record<string, string> | null>(null);
   useEffect(() => {
     let active = true;
-    integrations.status()
+    requestApi<Status>('/v1/workspace/integracoes')
       .then((value) => {
         if (active) setStatus(value);
       })
@@ -25,7 +32,7 @@ export function IntegrationHub({ role, integrations }: { role: string; integrati
     return () => {
       active = false;
     };
-  }, [integrations, workspaceRevision]);
+  }, [workspaceRevision]);
   async function ask(e: React.FormEvent) {
     e.preventDefault();
     if (busy || !status?.iaConfigurada || !consent || !question.trim()) return;
@@ -34,7 +41,15 @@ export function IntegrationHub({ role, integrations }: { role: string; integrati
     setError('');
     setAnswer('');
     try {
-      const result = await integrations.ask(question, consent);
+      const result = await requestApi<{ resposta: string }>(
+        '/v1/workspace/integracoes/ia',
+        {
+          method: 'POST',
+          headers: { 'X-Idempotency-Key': crypto.randomUUID() },
+          body: JSON.stringify({ pergunta: question, autorizaEnvio: consent }),
+        },
+        45000,
+      );
       setAnswer(result.resposta);
     } catch (e) {
       setError((e as Error).message);
@@ -48,7 +63,13 @@ export function IntegrationHub({ role, integrations }: { role: string; integrati
     setError('');
     setFiscal(null);
     try {
-      setFiscal(await integrations.queryFiscal(key));
+      setFiscal(
+        await requestApi<Record<string, string>>(
+          '/v1/workspace/integracoes/sefaz',
+          { method: 'POST', headers: { 'X-Idempotency-Key': crypto.randomUUID() }, body: JSON.stringify({ chave: key }) },
+          35000,
+        ),
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -67,7 +88,7 @@ export function IntegrationHub({ role, integrations }: { role: string; integrati
           {error}
         </div>
       )}
-      {['SUPER_ADMIN', 'GERENTE_OBRA', 'AUDITOR'].includes(role) && <MensageriaPanel role={role} integrations={integrations} />}
+      {['SUPER_ADMIN', 'GERENTE_OBRA', 'AUDITOR'].includes(role) && <MensageriaPanel role={role} />}
       <div className="ws-service-grid">
         {[
           ['Documentos', 'Armazenamento local'],

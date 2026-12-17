@@ -1,4 +1,3 @@
-import { clearAccessToken, getAccessToken } from './authToken';
 const env = (import.meta as ImportMeta & { env: Record<string, string> }).env;
 export const DEMO_MODE = env.VITE_USE_MOCK === 'true';
 export const API_BASE_URL = (env.VITE_API_URL || '/api').replace(/\/$/, '');
@@ -11,6 +10,41 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+let renewalInFlight: Promise<string | null> | null = null;
+
+export async function refreshAccessToken(): Promise<string | null> {
+  if (renewalInFlight) return renewalInFlight;
+  renewalInFlight = (async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(`${API_BASE_URL}/v1/auth/renovar`, {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+        credentials: 'include',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!response.ok) return null;
+      const body = (await response.json()) as { token?: unknown };
+      if (typeof body.token !== 'string' || !body.token) return null;
+      sessionStorage.setItem('obra360_access_token', body.token);
+      return body.token;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timeout);
+      renewalInFlight = null;
+    }
+  })();
+  return renewalInFlight;
+}
+
+export async function restoreStoredSession(): Promise<boolean> {
+  if (sessionStorage.getItem('obra360_access_token')) return true;
+  return Boolean(await refreshAccessToken());
 }
 
 export async function requestApi<T>(
@@ -26,7 +60,7 @@ export async function requestApi<T>(
   );
   if (options.body && !(options.body instanceof FormData))
     headers.set('Content-Type', 'application/json');
-  const token = getAccessToken();
+  let token = sessionStorage.getItem('obra360_access_token');
   const publicEndpoint = [
     '/v1/auth/login',
     '/v1/auth/aceitar-convite',
@@ -37,6 +71,7 @@ export async function requestApi<T>(
     '/v1/auth/redefinir',
     '/v1/instalacao',
   ].includes(path);
+  if (!token && !publicEndpoint && path !== '/v1/auth/renovar') token = await refreshAccessToken();
   if (token && !publicEndpoint) headers.set('Authorization', `Bearer ${token}`);
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -44,14 +79,27 @@ export async function requestApi<T>(
   else options.signal?.addEventListener('abort', abort, { once: true });
   const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${API_BASE_URL}${path}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
+    const send = (accessToken: string | null) => {
+      const requestHeaders = new Headers(headers);
+      if (accessToken && !publicEndpoint) requestHeaders.set('Authorization', `Bearer ${accessToken}`);
+      return fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers: requestHeaders,
+        signal: controller.signal,
+        credentials: 'include',
+      });
+    };
+    let response = await send(token);
+    if (response.status === 401 && !publicEndpoint && path !== '/v1/auth/renovar') {
+      const renewed = await refreshAccessToken();
+      if (renewed) {
+        token = renewed;
+        response = await send(renewed);
+      }
+    }
     if (!response.ok) {
-      if (response.status === 401 && token && headers.has('Authorization') && getAccessToken() === token) {
-        clearAccessToken();
+      if (response.status === 401 && token && sessionStorage.getItem('obra360_access_token') === token) {
+        sessionStorage.removeItem('obra360_access_token');
         window.dispatchEvent(new Event('obra360:session-expired'));
       }
       const messages: Record<number, string> = {

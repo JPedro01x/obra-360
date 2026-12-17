@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { diagnoseGeometry } from '../domain/bim/modelDiagnostics';
-import type { ModelDocument } from '../domain/bim/modelGeometry';
+import { diagnoseGeometry } from '../services/modelDiagnostics';
+import type { ModelDocument } from '../services/modelGeometry';
 
 export function ModelDiagnostics({
   documento,

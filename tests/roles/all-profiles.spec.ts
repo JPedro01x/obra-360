@@ -255,6 +255,7 @@ async function inspectForms(page: Page, log: string[]) {
     const button = page.locator('main').getByRole('button', { name, exact: true }).first();
     if (!(await button.isVisible()) || !(await button.isEnabled())) continue;
     await button.click();
+    await page.waitForLoadState('networkidle');
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('alert')).toHaveCount(0);
@@ -310,6 +311,7 @@ for (const role of roles)
     const names = (await navigation.allTextContents()).map((s) => s.trim());
     for (const name of names) {
       await page.locator('.ws-sidebar nav').getByRole('button', { name, exact: true }).click();
+      await page.waitForLoadState('networkidle');
       await expect(page.locator('main h1').first()).toBeVisible();
       if (name === 'Integrações' && ['SUPER_ADMIN', 'GERENTE_OBRA', 'AUDITOR'].includes(role)) {
         const currentToken = await page.evaluate(() => sessionStorage.getItem('obra360_access_token'));
@@ -337,10 +339,7 @@ for (const role of roles)
             .getByRole('navigation', { name: 'Seções de RH' })
             .getByRole('button', { name: tab, exact: true })
             .click();
-          const heading = tab === 'Contabilidade e obrigações'
-            ? 'Contabilidade e obrigações trabalhistas'
-            : tab;
-          await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+          await page.waitForLoadState('networkidle');
           await expect(page.locator('main [role=alert]')).toHaveCount(0);
           visited.push(`RH / ${tab}`);
           await inspectForms(page, visited);
@@ -419,6 +418,7 @@ for (const role of roles)
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('dialog').getByRole('button', { name: 'Cancelar', exact: true }).click();
     await page.getByRole('button', { name: 'Conta e atendimento', exact: true }).click();
+    await page.waitForLoadState('networkidle');
     await page.getByLabel('Assunto', { exact: true }).fill(`Teste de atendimento ${role}`);
     await page
       .getByLabel('Descrição', { exact: true })

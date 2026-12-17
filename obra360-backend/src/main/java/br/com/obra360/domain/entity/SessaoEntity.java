@@ -13,4 +13,6 @@ public class SessaoEntity {
     @Column(name="criado_em",nullable=false) private OffsetDateTime criadoEm;
     @Column(name="expira_em",nullable=false) private OffsetDateTime expiraEm;
     @Column(name="revogado_em") private OffsetDateTime revogadoEm;
+    @Column(name="refresh_token_hash",length=64) private String refreshTokenHash;
+    @Column(name="refresh_expira_em") private OffsetDateTime refreshExpiraEm;
 }

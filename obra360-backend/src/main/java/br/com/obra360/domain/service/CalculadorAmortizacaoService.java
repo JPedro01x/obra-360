@@ -1,6 +1,5 @@
 package br.com.obra360.domain.service;
 
-import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
@@ -11,7 +10,6 @@ import java.util.List;
  * utilizando as tabelas SAC (Sistema de Amortização Constante) e PRICE (Sistema Francês de Amortização)
  * corrigidas pelo índice de inflação do setor da construção civil (INCC-M).
  */
-@Service
 public class CalculadorAmortizacaoService {
 
     public record ParcelaSac(int numeroParcela, BigDecimal saldoDevedorInicial, BigDecimal valorAmortizacao, BigDecimal valorJuros, BigDecimal correcaoIncc, BigDecimal valorPrestacaoTotal, BigDecimal saldoDevedorFinal) {}

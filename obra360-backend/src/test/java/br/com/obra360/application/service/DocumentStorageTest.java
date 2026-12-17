@@ -1,6 +1,6 @@
 package br.com.obra360.application.service;
-import br.com.obra360.infrastructure.storage.DocumentStorage;
 
+import br.com.obra360.infrastructure.storage.ArquivoPrivadoLocalAdapter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.*;
@@ -9,8 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DocumentStorageTest {
     @TempDir Path directory;
     @Test void storageQuotaIncludesRhAndRejectsWriteWithoutLeavingPartialFiles() throws Exception {
-        var storage=new DocumentStorage(directory.toString());
-        org.springframework.test.util.ReflectionTestUtils.setField(storage,"maxBytes",10L);
+        var storage=new ArquivoPrivadoLocalAdapter(directory.toString(),10L);
         String first=storage.put(new byte[6]);
         var ex=assertThrows(org.springframework.web.server.ResponseStatusException.class,()->storage.putRh(new byte[5]));
         assertEquals(507,ex.getStatusCode().value());
@@ -19,10 +18,10 @@ class DocumentStorageTest {
     }
 
     @Test void localFilesPersistAcrossInstancesAndHrRemainsIsolated() throws Exception {
-        var storage=new DocumentStorage(directory.toString());
+        var storage=new ArquivoPrivadoLocalAdapter(directory.toString());
         byte[] bytes="Documento privado".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         String general=storage.put(bytes),hr=storage.putRh(bytes);
-        var reopened=new DocumentStorage(directory.toString());
+        var reopened=new ArquivoPrivadoLocalAdapter(directory.toString());
         assertArrayEquals(bytes,reopened.read(general));
         assertArrayEquals(bytes,reopened.readRh(hr));
         assertTrue(Files.exists(directory.resolve(general)));
@@ -34,7 +33,7 @@ class DocumentStorageTest {
         assertThrows(NoSuchFileException.class,()->reopened.readRh(hr));
     }
     @Test void invalidPathsAndFormerCloudReferencesNeverResolveToLocalFiles() throws Exception {
-        var storage=new DocumentStorage(directory.toString());
+        var storage=new ArquivoPrivadoLocalAdapter(directory.toString());
         String key=storage.put(new byte[]{1,2,3});
         assertThrows(IllegalArgumentException.class,()->storage.read("../"+key));
         assertThrows(NoSuchFileException.class,()->storage.read("s3:"+key));

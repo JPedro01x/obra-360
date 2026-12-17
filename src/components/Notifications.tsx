@@ -1,9 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import type { NotificationPage, NotificationsPort } from '../application/notifications/NotificationsPort';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-export function Notifications({ notifications }: { notifications: NotificationsPort }) {
+type Notification = { id: number; mensagem: string; criadoEm: string; lidoEm: string | null };
+export function Notifications() {
   const workspaceRevision = useWorkspaceRefresh();
-  const [data, setData] = useState<NotificationPage | null>(null);
+  const [data, setData] = useState<{
+    items: Notification[];
+    total: number;
+    naoLidas: number;
+  } | null>(null);
   const [page, setPage] = useState(0),
     [revision, setRevision] = useState(0);
   const [error, setError] = useState(''),
@@ -12,20 +17,20 @@ export function Notifications({ notifications }: { notifications: NotificationsP
     const controller = new AbortController();
     setError('');
     setData(null);
-    notifications.list(page, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setData(result);
-      })
+    requestApi<typeof data>(`/v1/workspace/notificacoes?page=${page}`, {
+      signal: controller.signal,
+    })
+      .then(setData)
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [notifications, page, revision, workspaceRevision]);
+  }, [page, revision, workspaceRevision]);
   async function read(id: number) {
     setBusy(true);
     setError('');
     try {
-      await notifications.markRead(id);
+      await requestApi(`/v1/workspace/notificacoes/${id}/ler`, { method: 'POST' });
       setRevision((value) => value + 1);
     } catch (e) {
       setError((e as Error).message);

@@ -17,14 +17,6 @@ public class ExclusaoCadastroService {
         if(provided==null || !provided.trim().equals(current))
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Digite o nome atual do cadastro para confirmar o arquivamento.");
     }
-    public void project(Long id,String confirmation,Long actor) {
-        var project=em.createQuery("select p from ProjetoObraEntity p where p.id=:id and p.empresaId=:tenant",ProjetoObraEntity.class).setParameter("id",id).setParameter("tenant",TenantContext.getCurrentTenant()).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList().stream().findFirst().orElse(null);
-        if(project==null || !TenantContext.getCurrentTenant().equals(project.getEmpresaId()))throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        confirm(confirmation,project.getNome());
-        if (project.isArquivado()) return;
-        project.setArquivado(true);
-        operations.audit("ARQUIVAR_PROJETO","projeto_obra",id,actor);
-    }
     public void supplier(Long id,String confirmation,Long actor) {
         var supplier=em.createQuery("select f from FornecedorB2BEntity f where f.id=:id and f.empresaId=:tenant",FornecedorB2BEntity.class).setParameter("id",id).setParameter("tenant",TenantContext.getCurrentTenant()).setLockMode(LockModeType.PESSIMISTIC_WRITE).getResultList().stream().findFirst().orElse(null);
         if(supplier==null || !TenantContext.getCurrentTenant().equals(supplier.getEmpresaId()))throw new ResponseStatusException(HttpStatus.NOT_FOUND);

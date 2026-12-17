@@ -2,7 +2,6 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { API_BASE_URL, requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-import { getAccessToken } from '../services/authToken';
 import { planningError, planningMinimum, localCalendarDate } from '../utils/planningDates';
 
 type Field = {
@@ -525,11 +524,11 @@ export function rowOperations(
     }
     if (row.status === 'APROVADO' && permitted(commercial))
       actions.push({
-        title: 'Emitir pedido e conta a pagar',
+        title: 'Registrar pedido no Obra360',
         path: `/compras/${id}/pedido`,
         roles: [],
-        fields: [{ name: 'vencimento', label: 'Vencimento informado pelo fornecedor', type: 'date' }],
-        success: 'Pedido e conta a pagar registrados. O pedido não é enviado a sistemas externos do fornecedor.',
+        fields: [],
+        success: 'Pedido interno registrado. Este fluxo não transmite o pedido a um sistema externo do fornecedor.',
       });
     if (row.status === 'PEDIDO' && permitted(['SUPER_ADMIN', 'GERENTE_OBRA', 'ALMOXARIFE']))
       actions.push({
@@ -817,13 +816,11 @@ function Lookup({
   disabled,
   context,
   onValueChange,
-  onCreateUnit,
 }: {
   field: Field;
   disabled: boolean;
   context?: string;
   onValueChange: (name: string, value: string) => void;
-  onCreateUnit?: () => void;
 }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [query, setQuery] = useState('');
@@ -910,14 +907,10 @@ function Lookup({
         <small>Selecione primeiro o {field.contextLabel || 'registro relacionado'}.</small>
       )}
       {!waitingForContext && !loading && !error && !options.length && (
-        <div className="ws-lookup-empty">
-          <small>
-            {field.name === 'unidadeImobiliariaId'
-              ? 'Nenhuma unidade foi cadastrada para esta obra. Cadastre uma unidade vinculada a ela para liberar o acesso do cliente.'
-              : `Nenhum cadastro encontrado. Cadastre o registro no módulo correspondente${context ? ' para esta obra' : ''}.`}
-          </small>
-          {onCreateUnit && <button type="button" className="ws-secondary" onClick={onCreateUnit}>Cadastrar unidade nesta obra</button>}
-        </div>
+        <small>
+          Nenhum cadastro encontrado. Cadastre o registro no módulo correspondente
+          {context ? ' para esta obra' : ''}.
+        </small>
       )}
       {options.length === 100 && <small>Exibindo até 100 opções. Refine a busca pelo nome.</small>}
     </div>
@@ -928,12 +921,10 @@ export function OperationForm({
   definition,
   onClose,
   onSaved,
-  onCreateUnit,
 }: {
   definition: OperationDefinition;
   onClose: () => void;
   onSaved: (message: string, logout?: boolean) => void;
-  onCreateUnit?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [saving, setSaving] = useState(false);
@@ -1090,7 +1081,6 @@ export function OperationForm({
                 disabled={saving}
                 context={field.dependsOn ? lookupValues[field.dependsOn] : undefined}
                 onValueChange={changeLookup}
-                onCreateUnit={field.name === 'unidadeImobiliariaId' ? onCreateUnit : undefined}
               />
             ) : (
               <label key={field.name}>
@@ -1161,7 +1151,7 @@ export function OperationForm({
 
 export async function downloadDocument(id: string, name: string) {
   const response = await fetch(`${API_BASE_URL}/v1/workspace/documentos/${id}/arquivo`, {
-    headers: { Authorization: `Bearer ${getAccessToken() || ''}` },
+    headers: { Authorization: `Bearer ${sessionStorage.getItem('obra360_access_token') || ''}` },
     signal: AbortSignal.timeout(30000),
   });
   if (!response.ok)

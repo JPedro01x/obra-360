@@ -4,10 +4,7 @@ import { loadSetupPlan, saveSetupPlan } from '../services/setupPlanDraft';
 import { ObraLoading } from './ObraLoading';
 import { BrandMark } from './BrandMark';
 import { ArchivedRecords } from './ArchivedRecords';
-import { archiveApi } from '../services/archiveApi';
 import { CookiePreferences, LegalLinks, PrivacyPreferences } from './PrivacyPreferences';
-import { privacyApi } from '../services/privacyApi';
-import { notificationsApi } from '../services/notificationsApi';
 import {
   AlertCircle,
   ArrowLeft,
@@ -34,13 +31,12 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { ApiError, DEMO_MODE, requestApi } from '../services/http';
-import { clearAccessToken, getAccessToken, setAccessToken } from '../services/authToken';
+import { ApiError, DEMO_MODE, requestApi, restoreStoredSession } from '../services/http';
 import { connectWorkspaceRealtime } from '../services/realtime';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import './workspace.css';
 import './responsive.css';
-import { modelRoles } from '../domain/bim/modelGeometry';
+import { modelRoles } from '../services/modelGeometry';
 import { AppearanceProvider, AppearanceToggle, PublicAppearance } from './Appearance';
 import './minimal-login.css';
 import { LoginScene } from './LoginScene';
@@ -48,8 +44,6 @@ import type { DetailTarget } from './RecordDetails';
 import { localCalendarDate, planningError } from '../utils/planningDates';
 import { GoogleSignIn, PasswordRecoveryPanel } from './ConnectedAuth';
 import { ProjectSetupWizard } from './ProjectSetupWizard';
-import { plannedMaterialsApi } from '../services/plannedMaterialsApi';
-import { projectSetupApi } from '../services/projectSetupApi';
 import {
   createOperations,
   rowOperations,
@@ -68,60 +62,21 @@ import { resources, privileged, internal, navigationGroups } from './workspace/r
 import { canAccessWorkspacePage } from './workspace/access';
 import { format } from './workspace/formatting';
 
-const IntegrationHub = React.lazy(async () => {
-  const [{ IntegrationHub }, { integrationsApi }] = await Promise.all([
-    import('./IntegrationHub'),
-    import('../services/integrationsApi'),
-  ]);
-  return { default: ({ role }: { role: string }) => <IntegrationHub role={role} integrations={integrationsApi} /> };
-});
+const IntegrationHub = React.lazy(() => import('./IntegrationHub').then((m) => ({ default: m.IntegrationHub })));
 const IfcInspector = React.lazy(() => import('./IntegrationHub').then((m) => ({ default: m.IfcInspector })));
-const DataQuality = React.lazy(async () => {
-  const [{ DataQuality }, { dataQualityApi }] = await Promise.all([
-    import('./DataQuality'),
-    import('../services/dataQualityApi'),
-  ]);
-  return { default: () => <DataQuality quality={dataQualityApi} /> };
-});
+const DataQuality = React.lazy(() => import('./DataQuality').then((m) => ({ default: m.DataQuality })));
 const AccountCenter = React.lazy(() => import('./AccountCenter').then((m) => ({ default: m.AccountCenter })));
 const HumanResources = React.lazy(() => import('./HumanResources').then((m) => ({ default: m.HumanResources })));
-const EmployeePortal = React.lazy(async () => {
-  const [{ EmployeePortal }, { employeePortalApi }] = await Promise.all([
-    import('./EmployeePortal'),
-    import('../services/employeePortalApi'),
-  ]);
-  return { default: () => <EmployeePortal portal={employeePortalApi} /> };
-});
+const EmployeePortal = React.lazy(() => import('./EmployeePortal').then((m) => ({ default: m.EmployeePortal })));
 const QualityEvidence = React.lazy(() => import('./QualityEvidence').then((m) => ({ default: m.QualityEvidence })));
 const RecordDetails = React.lazy(() => import('./RecordDetails').then((m) => ({ default: m.RecordDetails })));
-const BusinessManagement = React.lazy(async () => {
-  const [{ BusinessManagement }, { businessManagementApi }] = await Promise.all([
-    import('./BusinessManagement'),
-    import('../services/businessManagementApi'),
-  ]);
-  return { default: (props: { role: string; ordersOnly?: boolean }) =>
-    <BusinessManagement {...props} business={businessManagementApi} /> };
-});
+const BusinessManagement = React.lazy(() => import('./BusinessManagement').then((m) => ({ default: m.BusinessManagement })));
 const Notifications = React.lazy(() => import('./Notifications').then((m) => ({ default: m.Notifications })));
 const ExternalPortal = React.lazy(() => import('./ExternalPortal').then((m) => ({ default: m.ExternalPortal })));
 const AcceptInvitation = React.lazy(() => import('./UserInvitations').then((m) => ({ default: m.AcceptInvitation })));
-const WorkspaceChat = React.lazy(async () => {
-  const [{ WorkspaceChat }, { workspaceChatApi }] = await Promise.all([
-    import('./WorkspaceChat'),
-    import('../services/workspaceChatApi'),
-  ]);
-  return { default: ({ currentUserId }: { currentUserId: number }) => (
-    <WorkspaceChat currentUserId={currentUserId} chat={workspaceChatApi} />
-  ) };
-});
+const WorkspaceChat = React.lazy(() => import('./WorkspaceChat').then((m) => ({ default: m.WorkspaceChat })));
 const PhysicalMeasurementWorkspace = React.lazy(() => import('./PhysicalMeasurementWorkspace').then((m) => ({ default: m.PhysicalMeasurementWorkspace })));
-const NfeManagementWorkspace = React.lazy(async () => {
-  const [{ NfeManagementWorkspace }, { invoiceApi }] = await Promise.all([
-    import('./NfeManagementWorkspace'),
-    import('../services/invoiceApi'),
-  ]);
-  return { default: ({ role }: { role: string }) => <NfeManagementWorkspace role={role} invoices={invoiceApi} /> };
-});
+const NfeManagementWorkspace = React.lazy(() => import('./NfeManagementWorkspace').then((m) => ({ default: m.NfeManagementWorkspace })));
 const homePage = 'projetos';
 
 export function Workspace() {
@@ -132,7 +87,7 @@ export function Workspace() {
     <AppearanceProvider>
       <React.Suspense fallback={<div className="ws"><ObraLoading message="Carregando módulo…" fullPage /></div>}>
         <WorkspaceContent allowGoogle={cookies === 'google'} cookiePreferences={
-          <CookiePreferences privacy={privacyApi} onChange={(choice) => {
+          <CookiePreferences onChange={(choice) => {
             setCookies(choice);
             try { localStorage.setItem('obra360:optional-cookies:v1', choice); } catch { /* Session preference still applies. */ }
           }} />
@@ -154,19 +109,17 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
   const [setup, setSetup] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberSession, setRememberSession] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [active, updateActive] = useState(() => location.hash === '#privacidade' ? 'conta' : homePage);
-  const navigationHistory = useRef<string[]>([]);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const navigationToggle = useRef<HTMLButtonElement>(null);
   const modelDirty = useRef(false);
   const onModelDirty = React.useCallback((dirty: boolean) => {
     modelDirty.current = dirty;
   }, []);
-  const setActive = (next: string, rememberCurrent = true) => {
+  const setActive = (next: string) => {
     if (session && !canAccessWorkspacePage(session.perfil, next)) return false;
     if (
       next !== active &&
@@ -176,21 +129,9 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
       )
     )
       return false;
-    if (rememberCurrent && next !== active) {
-      navigationHistory.current = [...navigationHistory.current, active].slice(-50);
-    }
     updateActive(next);
     closeNavigation();
     return true;
-  };
-  const goBack = () => {
-    const previous = navigationHistory.current.pop();
-    if (previous && canAccessWorkspacePage(session.perfil, previous)) {
-      setActive(previous, false);
-      return;
-    }
-    if (active !== homePage && canAccessWorkspacePage(session.perfil, homePage))
-      setActive(homePage, false);
   };
   function closeNavigation() {
     if (!navigationOpen) return;
@@ -280,8 +221,8 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
       return;
     }
     const controller = new AbortController();
-    notificationsApi.list(0, controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setUnreadNotifications(result.naoLidas); })
+    requestApi<{ naoLidas: number }>('/v1/workspace/notificacoes?page=0', { signal: controller.signal })
+      .then((result) => setUnreadNotifications(result.naoLidas))
       .catch(() => { /* Keep the last count; the next SSE refresh or reconnect retries it. */ });
     return () => controller.abort();
   }, [session?.id, session?.empresa?.cnpj, remoteRevision]);
@@ -318,13 +259,12 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     try {
       await requestApi('/v1/workspace/minhas-sessoes/sair', { method: 'POST' });
     } catch (e) {
-      if (getAccessToken()) {
+      if (sessionStorage.getItem('obra360_access_token')) {
         setError('Não foi possível encerrar a sessão no servidor. Tente novamente.');
         return;
       }
     }
-    clearAccessToken();
-    navigationHistory.current = [];
+    sessionStorage.removeItem('obra360_access_token');
     setSession(null);
     setSetupPlans({});
     setNavigationOpen(false);
@@ -351,19 +291,20 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
       setError('Sua sessão expirou. Entre novamente para continuar.');
     };
     window.addEventListener('obra360:session-expired', expired);
-    if (getAccessToken()) {
-      requestApi<Session>('/v1/workspace/sessao')
-        .then(setSession)
-        .catch((e) => {
-          clearAccessToken();
-          setError(e.message);
-        })
-        .finally(() => setChecking(false));
-    } else
-      requestApi<{ necessaria: boolean }>('/v1/instalacao')
-        .then((result) => setSetup(result.necessaria))
-        .catch((e) => setError(e.message))
-        .finally(() => setChecking(false));
+    void (async () => {
+      try {
+        if (await restoreStoredSession()) {
+          setSession(await requestApi<Session>('/v1/workspace/sessao'));
+        } else {
+          const result = await requestApi<{ necessaria: boolean }>('/v1/instalacao');
+          setSetup(result.necessaria);
+        }
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setChecking(false);
+      }
+    })();
     return () => window.removeEventListener('obra360:session-expired', expired);
   }, []);
 
@@ -423,8 +364,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     setError('');
     setShowPassword(false);
     setBusy(true);
-    setChecking(true);
-    let tokenStored = false;
     try {
       const result = await requestApi<{ token: string }>('/v1/auth/login', {
         method: 'POST',
@@ -433,18 +372,14 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
           senha: password,
         }),
       });
-      setAccessToken(result.token, rememberSession);
-      tokenStored = true;
+      sessionStorage.setItem('obra360_access_token', result.token);
       const user = await requestApi<Session>('/v1/workspace/sessao');
       setSession(user);
       setPassword('');
       setPage(0);
       setActive('projetos');
-      setChecking(false);
     } catch (e) {
-      if (tokenStored) clearAccessToken();
       setError(e instanceof Error ? e.message : 'Não foi possível entrar.');
-      setChecking(false);
     } finally {
       setBusy(false);
     }
@@ -562,20 +497,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                   )}
                 </button>
               </div>
-              <div className="login-remember">
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={rememberSession}
-                    disabled={busy}
-                    onChange={(event) => setRememberSession(event.target.checked)}
-                  />
-                  <span>
-                    <strong>Manter conectado neste dispositivo</strong>
-                    <small>Na próxima visita, tentaremos restaurar sua sessão.</small>
-                  </span>
-                </label>
-              </div>
               <button className="ws-primary" disabled={busy}>
                 {busy ? 'Entrando…' : 'Entrar na plataforma'}
                 <ArrowRight size={18} />
@@ -587,23 +508,16 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                 <GoogleSignIn
                   clientId={authConfiguration.googleClientId}
                   onSuccess={async (token) => {
-                    setError('');
-                    setChecking(true);
-                    let tokenStored = false;
                     try {
-                      setAccessToken(token, rememberSession);
-                      tokenStored = true;
+                      sessionStorage.setItem('obra360_access_token', token);
                       const user = await requestApi<Session>('/v1/workspace/sessao');
                       setSession(user);
                       setPassword('');
                       setShowPassword(false);
                       setActive('projetos');
                       setPage(0);
-                      setChecking(false);
                     } catch (e) {
-                      if (tokenStored) clearAccessToken();
                       setError((e as Error).message);
-                      setChecking(false);
                     }
                   }}
                 />
@@ -645,7 +559,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                 </div>
               )}
             </form>
-            <LegalLinks privacy={privacyApi} />
+            <LegalLinks />
             {cookiePreferences}
           </section>
         </div>
@@ -666,7 +580,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
               void logout();
             }}
             onSaved={() => {
-              clearAccessToken();
+              sessionStorage.removeItem('obra360_access_token');
               setSession(null);
               setPassword('');
               setShowPassword(false);
@@ -678,7 +592,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
     );
   if (acceptedAccount !== accountKey) return (
     <PublicAppearance><main className="ws ws-center">
-      <PrivacyPreferences key={accountKey} privacy={privacyApi} onAccepted={markAccepted} onExit={() => void logout()} />
+      <PrivacyPreferences key={accountKey} onAccepted={markAccepted} onExit={() => void logout()} />
     </main></PublicAppearance>
   );
   const available = resources.filter((r) => canAccessWorkspacePage(session.perfil, r.id));
@@ -837,12 +751,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
       <div className="ws-main">
         <header className="ws-header">
           <div>
-            {active !== homePage && (
-              <button type="button" className="ws-back-button ws-header-back" onClick={goBack}>
-                <ArrowLeft size={16} aria-hidden="true" />
-                Voltar
-              </button>
-            )}
             <Building2 size={19} />
             <strong>{session.empresa.nomeFantasia || session.empresa.razaoSocial}</strong>
             <WorkspaceClock />
@@ -943,9 +851,9 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
         )}
         <main className="ws-content">
           {active === 'notificacoes' ? (
-            <Notifications notifications={notificationsApi} />
+            <Notifications />
           ) : active === 'arquivados' ? (
-            <ArchivedRecords archive={archiveApi} hrOnly={session.perfil === 'RH'} />
+            <ArchivedRecords hrOnly={session.perfil === 'RH'} />
           ) : active === 'conta' ? (
             <><AccountCenter admin={session.perfil === 'SUPER_ADMIN'} />{cookiePreferences}</>
           ) : active === 'chat' ? (
@@ -1175,8 +1083,8 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                         <tbody>
                           {rows.map((row) => (
                             <tr key={String(row.id)}>
-                              {resource.columns.map(([key, label, type], i) => (
-                                <td key={key} data-label={label} className={i === 0 ? 'ws-cell-title' : ''}>
+                              {resource.columns.map(([key, , type], i) => (
+                                <td key={key} className={i === 0 ? 'ws-cell-title' : ''}>
                                   {i === 0 ? (
                                     <button
                                       className="ws-record-link"
@@ -1191,7 +1099,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
                                   )}
                                 </td>
                               ))}
-                              <td data-label="Ações">
+                              <td>
                                 <div className="ws-row-actions">
                                   <button
                                     className="ws-secondary"
@@ -1319,8 +1227,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
       )}
       {setupProjectId !== null && active === 'projetos' && !operation && (
         <ProjectSetupWizard
-          setup={projectSetupApi}
-          materials={plannedMaterialsApi}
           projectId={setupProjectId}
           plan={setupPlans[setupProjectId]}
           onPlanChange={async (file) => {
@@ -1334,9 +1240,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
             setOperation({
               ...createOperations.acessos,
               title: entry ? 'Editar unidade do cliente' : 'Conceder acesso ao cliente desta obra',
-              warning: entry
-                ? `Obra: ${data?.items.find((row) => Number(row.id) === setupProjectId)?.nome ?? `#${setupProjectId}`}. Unidade atual: ${entry.unidade}. Selecione a nova unidade.`
-                : `Obra vinculada: ${data?.items.find((row) => Number(row.id) === setupProjectId)?.nome ?? `#${setupProjectId}`}. Se nenhuma unidade aparecer, cadastre uma unidade nesta obra pelo botão abaixo.`,
+              warning: entry ? `Unidade atual: ${entry.unidade}. Selecione a nova unidade.` : undefined,
               path: entry ? `/projetos/${setupProjectId}/configuracao/clientes/${entry.id}` : createOperations.acessos.path,
               method: entry ? 'PUT' : 'POST',
               hidden: { projetoObraId: setupProjectId },
@@ -1374,13 +1278,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
               setNotice(message);
             }
           }}
-          onCreateUnit={setupProjectId !== null && active === 'projetos' && operation.path === '/acessos'
-            ? () => setOperation({
-                ...createOperations.unidades,
-                hidden: { projetoObraId: setupProjectId },
-                fields: createOperations.unidades.fields.filter((field) => field.name !== 'projetoObraId'),
-              })
-            : undefined}
         />
       )}
       {evidenceId && (
@@ -1393,11 +1290,6 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
           definition={(id) => resources.find((r) => r.id === id)}
           onClose={() => setDetailTarget(null)}
           onDocument={downloadDocument}
-          role={session.perfil}
-          onEdit={(action) => {
-            setDetailTarget(null);
-            setOperation(action);
-          }}
           canDownload={[
             'SUPER_ADMIN',
             'GERENTE_OBRA',
@@ -1405,6 +1297,7 @@ function WorkspaceContent({ allowGoogle, cookiePreferences }: { allowGoogle: boo
             'ARQUITETO',
             'AUDITOR',
           ].includes(session.perfil)}
+          role={session.perfil}
           onModel={(project, model) => {
             setDetailTarget(null);
             setModelTarget({ project, model });

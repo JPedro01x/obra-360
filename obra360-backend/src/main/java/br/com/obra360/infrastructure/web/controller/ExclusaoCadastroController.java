@@ -7,14 +7,19 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.transaction.annotation.Transactional;
+import br.com.obra360.application.usecase.ArquivarProjeto;
+import br.com.obra360.infrastructure.security.TenantContext;
 
 @RestController @RequestMapping("/api/v1/workspace")
 public class ExclusaoCadastroController {
     private final ExclusaoCadastroService service;
-    public ExclusaoCadastroController(ExclusaoCadastroService service){this.service=service;}
+    private final ArquivarProjeto arquivarProjeto;
+    public ExclusaoCadastroController(ExclusaoCadastroService service, ArquivarProjeto arquivarProjeto){this.service=service;this.arquivarProjeto=arquivarProjeto;}
     @PostMapping("/projetos/{id}/arquivar") @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','INCORPORADOR')")
-    public void project(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){service.project(id,r.confirmacao(),Long.valueOf(a.getName()));}
+    @Transactional
+    public void project(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){arquivarProjeto.executar(TenantContext.getCurrentTenant(),id,r.confirmacao(),Long.valueOf(a.getName()));}
     @PostMapping("/fornecedores/{id}/arquivar") @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','INCORPORADOR')")
     public void supplier(@PathVariable Long id,@Valid @RequestBody Confirmation r,Authentication a){service.supplier(id,r.confirmacao(),Long.valueOf(a.getName()));}

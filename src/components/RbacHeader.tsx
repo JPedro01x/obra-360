@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { RoleId, UserRole, ThemeMode, AuthUser, Company } from '../types';
 import { USER_ROLES } from '../data/mockData';
+import { BrandMark } from './BrandMark';
 import { RoleSimulationModal } from './RoleSimulationModal';
 import { 
   ShieldCheck, KeyRound, Sun, Moon, LogOut, User, Building, 
@@ -61,9 +62,7 @@ export const RbacHeader: React.FC<RbacHeaderProps> = ({
           {/* Left: Brand & Active Company Badge */}
           <div className="flex items-center gap-3 sm:gap-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-tr from-orange-600 via-orange-500 to-amber-400 flex items-center justify-center shadow-lg shadow-orange-500/25 font-black text-xl text-white tracking-wider shrink-0 ring-2 ring-orange-500/20">
-                360
-              </div>
+              <BrandMark className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl shadow-lg shadow-black/20" />
               <div>
                 <div className="flex items-center gap-1.5 sm:gap-2">
                   <h1 className={`font-black text-base sm:text-lg tracking-tight ${isDark ? 'text-white' : 'text-zinc-900'}`}>

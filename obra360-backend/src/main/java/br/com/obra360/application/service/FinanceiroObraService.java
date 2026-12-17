@@ -86,28 +86,4 @@ public class FinanceiroObraService {
   var query=em.createQuery("select e"+where+" order by e.id desc").setParameter("t",tenant());var count=em.createQuery("select count(e)"+where,Long.class).setParameter("t",tenant());if(project!=null){query.setParameter("p",project);count.setParameter("p",project);}
   return Map.of("items",query.setFirstResult(page*25).setMaxResults(25).getResultList(),"total",count.getSingleResult(),"page",page,"size",25);
  }
- @Transactional(readOnly=true) public Map<String,Object> summary(Long project){
-  op.project(project);var result=new LinkedHashMap<String,Object>();
-  var currentTenant=tenant();
-  // Operational values come from their own persistent records. Keep them
-  // separate from payable/receivable titles so the dashboard never implies
-  // that a contract or a sale has already been paid/received.
-  result.put("vgvEstimado",op.project(project).getVgvEstimado());
-  result.put("contratosAtivos",em.createQuery("select coalesce(sum(c.valorTotal),0) from ContratoServicoEntity c where c.empresaId=:t and c.projetoObraId=:p and c.ativo=true",BigDecimal.class).setParameter("t",currentTenant).setParameter("p",project).getSingleResult());
-  var procurement=em.createQuery("select count(distinct r.id),coalesce(sum(c.valorProposta),0) from RequisicaoCompraEntity r, ItemEstoqueEntity i, CotacaoB2BEntity c where r.empresaId=:t and r.itemEstoqueId=i.id and i.empresaId=:t and i.projetoObraId=:p and r.cotacaoSelecionadaId=c.id and c.empresaId=:t and r.status in ('PEDIDO','RECEBIDO')",Object[].class).setParameter("t",currentTenant).setParameter("p",project).getSingleResult();
-  result.put("pedidosEmitidos",procurement[0]);result.put("valorPedidosEmitidos",procurement[1]);
-  var soldUnits=em.createQuery("select count(u.id),coalesce(sum(u.valorTabela),0) from UnidadeImobiliariaEntity u, ProjetoObraEntity p where u.projetoObraId=p.id and p.empresaId=:t and p.id=:p and u.statusVenda='VENDIDO'",Object[].class).setParameter("t",currentTenant).setParameter("p",project).getSingleResult();
-  result.put("unidadesVendidas",soldUnits[0]);result.put("valorTabelaUnidadesVendidas",soldUnits[1]);
-  var budgets=em.createQuery("select b.valorAprovado from OrcamentoObraEntity b where b.empresaId=:t and b.projetoObraId=:p and b.situacao='APROVADO'",BigDecimal.class).setParameter("t",tenant()).setParameter("p",project).getResultList();
-  result.put("investimentoAprovado",budgets.isEmpty()?null:budgets.get(0));
-  for(String type:List.of("PAGAR","RECEBER")){
-   var totals=em.createQuery("select coalesce(sum(t.valor),0),coalesce(sum(t.baixado),0) from TituloFinanceiroEntity t where t.empresaId=:t and t.projetoObraId=:p and t.tipo=:type and t.situacao<>'CANCELADO'",Object[].class).setParameter("t",tenant()).setParameter("p",project).setParameter("type",type).getSingleResult();
-   result.put(type.equals("PAGAR")?"despesasComprometidas":"receitasPrevistas",totals[0]);result.put(type.equals("PAGAR")?"pagamentosRegistrados":"recebimentosRegistrados",totals[1]);result.put(type.equals("PAGAR")?"saldoPagar":"saldoReceber",((BigDecimal)totals[0]).subtract((BigDecimal)totals[1]));
-  }
-  var credits=em.createQuery("select coalesce(sum(t.valor),0) from TituloFinanceiroEntity t where t.empresaId=:t and t.projetoObraId=:p and t.tipo='RECEBER' and t.categoria='CREDITO_FORNECEDOR' and t.situacao<>'CANCELADO'",BigDecimal.class).setParameter("t",tenant()).setParameter("p",project).getSingleResult();
-  result.put("creditosDevolucao",credits);
-  var net=((BigDecimal)result.get("despesasComprometidas")).subtract(credits);result.put("despesasLiquidasComprometidas",net);
-  result.put("saldoOrcamento",budgets.isEmpty()?null:budgets.get(0).subtract(net));
-  result.put("observacao","O razão mostra somente orçamento aprovado, títulos e baixas registrados. Indicadores operacionais vêm de contratos ativos, pedidos emitidos e unidades marcadas como vendidas; não representam pagamento ou recebimento. Nenhuma transação bancária é executada.");return result;
- }
 }

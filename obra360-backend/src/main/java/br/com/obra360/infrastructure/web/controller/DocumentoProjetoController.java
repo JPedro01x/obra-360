@@ -1,7 +1,9 @@
 package br.com.obra360.infrastructure.web.controller;
 
 import br.com.obra360.application.model.DocumentoProjeto;
-import br.com.obra360.application.usecase.DocumentoCatalogo;
+import br.com.obra360.application.usecase.CadastrarDocumentoProjeto;
+import br.com.obra360.application.usecase.ListarDocumentosProjeto;
+import br.com.obra360.application.usecase.ListarDocumentosProjetoPorObra;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -17,21 +19,23 @@ import java.util.List;
 @PreAuthorize("denyAll()")
 public class DocumentoProjetoController {
 
-    private final DocumentoCatalogo catalogo;
+    private final ListarDocumentosProjeto listarDocumentosProjeto;
+    private final ListarDocumentosProjetoPorObra listarDocumentosProjetoPorObra;
+    private final CadastrarDocumentoProjeto cadastrarDocumentoProjeto;
 
     @GetMapping
     public ResponseEntity<List<DocumentoProjeto>> listarTodos() {
-        return ResponseEntity.ok(catalogo.listar());
+        return ResponseEntity.ok(listarDocumentosProjeto.executar());
     }
 
     @GetMapping("/projeto/{projetoId}")
     public ResponseEntity<List<DocumentoProjeto>> listarPorProjeto(@PathVariable Long projetoId) {
-        return ResponseEntity.ok(catalogo.listarPorProjeto(projetoId));
+        return ResponseEntity.ok(listarDocumentosProjetoPorObra.executar(projetoId));
     }
 
     @PostMapping
     public ResponseEntity<DocumentoProjeto> cadastrar(@Valid @RequestBody DocumentoProjeto documento) {
-        DocumentoProjeto salvo = catalogo.cadastrar(documento);
+        DocumentoProjeto salvo = cadastrarDocumentoProjeto.executar(documento);
         return ResponseEntity.status(HttpStatus.CREATED).body(salvo);
     }
 }

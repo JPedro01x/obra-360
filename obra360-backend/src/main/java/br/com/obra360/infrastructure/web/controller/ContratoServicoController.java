@@ -1,7 +1,9 @@
 package br.com.obra360.infrastructure.web.controller;
 
-import br.com.obra360.domain.entity.ContratoServicoEntity;
-import br.com.obra360.domain.repository.ContratoServicoRepository;
+import br.com.obra360.application.model.ContratoServicoResumo;
+import br.com.obra360.application.model.NovoContratoServico;
+import br.com.obra360.application.usecase.GerenciarContratosServico;
+import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -17,21 +19,29 @@ import java.util.List;
 @PreAuthorize("denyAll()")
 public class ContratoServicoController {
 
-    private final ContratoServicoRepository contratoServicoRepository;
+    private final GerenciarContratosServico contratos;
 
     @GetMapping
-    public ResponseEntity<List<ContratoServicoEntity>> listarTodos() {
-        return ResponseEntity.ok(contratoServicoRepository.findAll());
+    public ResponseEntity<List<ContratoServicoResumo>> listarTodos() {
+        return ResponseEntity.ok(contratos.listarTodos(tenant()));
     }
 
     @GetMapping("/projeto/{projetoId}")
-    public ResponseEntity<List<ContratoServicoEntity>> listarPorProjeto(@PathVariable Long projetoId) {
-        return ResponseEntity.ok(contratoServicoRepository.findByProjetoObraId(projetoId));
+    public ResponseEntity<List<ContratoServicoResumo>> listarPorProjeto(@PathVariable Long projetoId) {
+        return ResponseEntity.ok(contratos.listarPorProjeto(tenant(), projetoId));
     }
 
     @PostMapping
-    public ResponseEntity<ContratoServicoEntity> cadastrar(@Valid @RequestBody ContratoServicoEntity contrato) {
-        ContratoServicoEntity salvo = contratoServicoRepository.save(contrato);
+    public ResponseEntity<ContratoServicoResumo> cadastrar(@Valid @RequestBody NovoContratoServico contrato) {
+        ContratoServicoResumo salvo;
+        try { salvo = contratos.cadastrar(tenant(), contrato); }
+        catch (IllegalArgumentException ex) { throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, ex.getMessage()); }
         return ResponseEntity.status(HttpStatus.CREATED).body(salvo);
+    }
+
+    private long tenant() {
+        Long id = TenantContext.getCurrentTenant();
+        if (id == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        return id;
     }
 }

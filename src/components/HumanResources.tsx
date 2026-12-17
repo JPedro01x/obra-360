@@ -7,16 +7,15 @@ import {
   Search,
   Users,
   X,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import './rh.css';
 import { RhSelect } from './RhSelect';
-import { hrOptionsApi } from '../services/hrOptionsApi';
 import { RhDossie } from './RhDossie';
-import { dossierApi } from '../services/dossierApi';
 import { LaborPreparation } from './LaborPreparation';
-import { laborPreparationApi } from '../services/laborPreparationApi';
 import { localCalendarDate, planningError, planningMinimum } from '../utils/planningDates';
 
 type RecordData = Record<string, string | number | boolean | null>;
@@ -30,7 +29,6 @@ type Field = {
   optional?: boolean;
   min?: number;
   max?: number;
-  minLength?: number;
   step?: string;
   value?: string;
   maxLength?: number;
@@ -54,7 +52,7 @@ const money = (name: string, label: string): Field =>
   f(name, label, { type: 'number', min: 0, step: '0.01' });
 const employee = f('funcionarioId', 'Funcionário', { source: 'funcionarios' });
 const department = f('departamentoId', 'Departamento', { source: 'departamentos' });
-const job = f('cargoId', 'Função / cargo', { source: 'cargos' });
+const job = f('cargoId', 'Cargo', { source: 'cargos' });
 const date = (name: string, label: string, optional = false): Field =>
   f(name, label, { type: 'date', optional });
 const note = f('observacao', 'Observações (sem dados médicos sensíveis)', {
@@ -69,18 +67,12 @@ const sections: Section[] = [
     title: 'Funcionários',
     singular: 'funcionário',
     description:
-      'Admissão, vínculo, remuneração e alocação. Para criar um acesso, informe e-mail e senha inicial; ao vincular uma conta existente, não é preciso redefinir a senha.',
+      'Admissão, vínculo, remuneração e alocação. Novos cadastros criam login pelo e-mail e senha inicial, com acesso de Colaborador.',
     fields: [
       f('matricula', 'Matrícula', { maxLength: 30 }),
       f('nome', 'Nome completo', { maxLength: 150 }),
       f('cpf', 'CPF (somente dígitos)', { maxLength: 11, readonly: true }),
       f('email', 'E-mail', { type: 'email', optional: true, maxLength: 120 }),
-      f('senhaInicial', 'Senha inicial da plataforma', {
-        type: 'password',
-        optional: true,
-        minLength: 12,
-        maxLength: 72,
-      }),
       f('telefone', 'Telefone', { optional: true, maxLength: 30 }),
       date('nascimento', 'Nascimento', true),
       { ...date('admissao', 'Data de admissão'), readonly: true },
@@ -89,10 +81,6 @@ const sections: Section[] = [
       }),
       department,
       job,
-      f('perfilAcesso', 'Perfil de acesso à plataforma', {
-        options: ['COLABORADOR', 'ENGENHEIRO', 'GERENTE_OBRA', 'ARQUITETO', 'MESTRE_OBRA', 'ALMOXARIFE', 'FINANCEIRO', 'AUDITOR', 'INCORPORADOR', 'RH'],
-        value: 'COLABORADOR',
-      }),
       f('projetoObraId', 'Obra de alocação', { source: 'projetos', optional: true }),
       f('equipeId', 'Equipe de alocação', { source: 'equipes', optional: true }),
       f('usuarioId', 'Conta de acesso vinculada', { source: 'usuarios', optional: true }),
@@ -110,7 +98,7 @@ const sections: Section[] = [
       ['nome', 'Funcionário'],
       ['cpf', 'CPF protegido'],
       ['departamentoId', 'Departamento', 'departamentos'],
-      ['cargoId', 'Função / cargo', 'cargos'],
+      ['cargoId', 'Cargo', 'cargos'],
       ['admissao', 'Admissão', 'date'],
       ['situacao', 'Situação'],
     ],
@@ -464,36 +452,18 @@ function RhModal({
           <div className="rh-fields">
             {fields
               .filter(
-                (field) =>
-                  !(field.name === 'departamentoId' && values.tipo === 'DEPARTAMENTO') &&
-                  !(field.name === 'perfilAcesso' && editing),
+                (field) => !(field.name === 'departamentoId' && values.tipo === 'DEPARTAMENTO'),
               )
               .map((field) => (
                 <label key={field.name} className={field.type === 'textarea' ? 'rh-wide' : ''}>
                   <span>
                     {field.label}
-                      {(field.name === 'senhaInicial'
-                        ? Boolean(values.usuarioId)
-                        : field.optional)
-                        ? ' (opcional)'
-                        : ''}
+                    {field.optional ? ' (opcional)' : ''}
                   </span>
                   {field.source ? (
-                    <RhSelect lookup={hrOptionsApi}
+                    <RhSelect
                       field={field}
                       value={values[field.name]}
-                      onCreateOption={field.source === 'cargos' ? async (nome, departamentoId) => {
-                        const created = await api<Option>('/estrutura', {
-                          method: 'POST',
-                          body: JSON.stringify({
-                            tipo: 'CARGO',
-                            nome,
-                            departamentoId: Number(departamentoId),
-                            ativo: true,
-                          }),
-                        });
-                        return created;
-                      } : undefined}
                       context={
                         field.source === 'cargos'
                           ? {
@@ -509,16 +479,10 @@ function RhModal({
                               }
                             : undefined
                       }
-                      onChange={(value, option) =>
+                      onChange={(value) =>
                         setValues((v) => ({
                           ...v,
                           [field.name]: value,
-                          ...(field.name === 'cargoId' && option?.nome.toLocaleLowerCase('pt-BR').includes('engenh')
-                            ? { perfilAcesso: 'ENGENHEIRO' }
-                            : {}),
-                          ...(field.name === 'usuarioId'
-                            ? { perfilAcesso: value ? '' : 'COLABORADOR' }
-                            : {}),
                           ...(field.name === 'departamentoId' ? { cargoId: '' } : {}),
                           ...(field.name === 'projetoObraId' ? { equipeId: '' } : {}),
                         }))
@@ -529,7 +493,6 @@ function RhModal({
                     <select
                       name={field.name}
                       aria-label={field.label}
-                      required={!field.optional}
                       value={values[field.name]}
                       disabled={busy || (editing && field.readonly)}
                       onChange={(e) => setValues((v) => ({ ...v, [field.name]: e.target.value }))}
@@ -555,7 +518,7 @@ function RhModal({
                       aria-label={field.label}
                       name={field.name}
                       type={field.type || 'text'}
-                      required={field.name === 'senhaInicial' ? !values.usuarioId : !field.optional}
+                      required={!field.optional}
                       min={
                         planningMinimum(
                           planningFields.find((item) => item.name === field.name)!,
@@ -571,7 +534,6 @@ function RhModal({
                           : field.max
                       }
                       step={field.step}
-                      minLength={field.minLength}
                       maxLength={field.maxLength}
                       readOnly={editing && field.readonly}
                       disabled={busy}
@@ -579,18 +541,6 @@ function RhModal({
                       autoComplete="off"
                       onChange={(e) => setValues((v) => ({ ...v, [field.name]: e.target.value }))}
                     />
-                  )}
-                  {field.name === 'senhaInicial' && (
-                    <small className="ws-help">
-                      Obrigatória para criar uma conta nova: mínimo 12 caracteres. O funcionário
-                      deverá trocá-la no primeiro acesso. Se vincular uma conta existente, deixe em
-                      branco.
-                    </small>
-                  )}
-                  {field.name === 'perfilAcesso' && (
-                    <small className="ws-help">
-                      Para um engenheiro aparecer como responsável do projeto, escolha ENGENHEIRO. Cargo profissional e permissão de acesso são campos diferentes; perfis de gestão só podem ser concedidos pelo super administrador.
-                    </small>
                   )}
                 </label>
               ))}
@@ -718,7 +668,7 @@ export function HumanResources() {
         fields:
           sectionId === 'funcionarios'
             ? [
-                ...section.fields.filter((field) => field.name !== 'senhaInicial'),
+                ...section.fields,
                 f('motivoAlteracao', 'Motivo da alteração funcional', {
                   type: 'textarea',
                   optional: true,
@@ -772,8 +722,6 @@ export function HumanResources() {
   function renderValue(row: RecordData, field: string, type?: string) {
     const value = row[field];
     if (value == null || value === '') return 'Não informado';
-    if (field === 'cargoId' && row.cargoNome) return String(row.cargoNome);
-    if (field === 'departamentoId' && row.departamentoNome) return String(row.departamentoNome);
     if (typeof value === 'boolean') return value ? 'Sim' : 'Não';
     if (type === 'money') return currency(value);
     if (type === 'minutes') return `${Math.floor(Number(value) / 60)}h ${Number(value) % 60}min`;
@@ -826,9 +774,9 @@ export function HumanResources() {
         ))}
       </nav>
       {sectionId === 'trabalhista' ? (
-        <LaborPreparation labor={laborPreparationApi} lookup={hrOptionsApi} />
+        <LaborPreparation />
       ) : dossierMode ? (
-        <RhDossie lookup={hrOptionsApi} dossier={dossierApi} key={sectionId} mode={sectionId === 'historico' ? 'historico' : 'documentos'} />
+        <RhDossie key={sectionId} mode={sectionId === 'historico' ? 'historico' : 'documentos'} />
       ) : (
         <section className="rh-section" aria-labelledby="rh-section-title">
           <div className="ws-page-heading">
@@ -885,7 +833,7 @@ export function HumanResources() {
             {section.employee && (
               <label>
                 <span>Filtrar funcionário</span>
-                <RhSelect lookup={hrOptionsApi}
+                <RhSelect
                   field={{ ...employee, label: 'Filtrar funcionário', optional: true }}
                   value={employeeFilter}
                   onChange={(v) => {
@@ -898,7 +846,7 @@ export function HumanResources() {
             {sectionId === 'lancamentos' && (
               <label>
                 <span>Filtrar competência</span>
-                <RhSelect lookup={hrOptionsApi}
+                <RhSelect
                   field={f('folhaId', 'Filtrar competência', { source: 'folhas', optional: true })}
                   value={payrollFilter}
                   onChange={(v) => {
@@ -1087,7 +1035,7 @@ export function HumanResources() {
           <div className="rh-filters">
             <label>
               <span>Competência do demonstrativo</span>
-              <RhSelect lookup={hrOptionsApi}
+              <RhSelect
                 field={f('folhaId', 'Competência do demonstrativo', { source: 'folhas' })}
                 value={statementPayroll}
                 onChange={setStatementPayroll}
@@ -1095,7 +1043,7 @@ export function HumanResources() {
             </label>
             <label>
               <span>Funcionário do demonstrativo</span>
-              <RhSelect lookup={hrOptionsApi}
+              <RhSelect
                 field={{ ...employee, label: 'Funcionário do demonstrativo' }}
                 value={statementEmployee}
                 onChange={setStatementEmployee}
@@ -1173,9 +1121,10 @@ export function HumanResources() {
   );
 }
 
-type InitialAccess = { usuarioId: number; email: string; perfil: string };
+type InitialAccess = { usuarioId: number; email: string; senha: string; perfil: string };
 function InitialAccessDialog({ access, onClose }: { access: InitialAccess; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
     ref.current?.showModal();
     return () => ref.current?.close();
@@ -1193,15 +1142,33 @@ function InitialAccessDialog({ access, onClose }: { access: InitialAccess; onClo
       <section className="ws-modal">
         <h2 id="rh-initial-title">Acesso do funcionário criado</h2>
         <p>
-          A conta foi criada com o e-mail e a senha inicial informados no cadastro. Compartilhe a
-          senha por um canal privado; o funcionário deverá trocá-la no primeiro acesso.
+          Compartilhe estes dados com o funcionário por um canal privado. A senha aparece somente
+          agora e deverá ser trocada no primeiro acesso.
         </p>
         <label>
           Login (e-mail)
           <input readOnly value={access.email} onFocus={(event) => event.currentTarget.select()} />
         </label>
+        <label>
+          Senha inicial
+          <input
+            readOnly
+            autoComplete="off"
+            type={visible ? 'text' : 'password'}
+            value={access.senha}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </label>
+        <button
+          className="ws-secondary"
+          aria-label={visible ? 'Ocultar senha inicial' : 'Visualizar senha inicial'}
+          onClick={() => setVisible((value) => !value)}
+        >
+          {visible ? <EyeOff size={18} /> : <Eye size={18} />}{' '}
+          {visible ? 'Ocultar senha' : 'Visualizar senha'}
+        </button>
         <p>
-          Perfil inicial: {access.perfil}. Permissões de gestão são concedidas separadamente pelo
+          Perfil inicial: Colaborador. Permissões de gestão são concedidas separadamente pelo
           administrador.
         </p>
         <footer>

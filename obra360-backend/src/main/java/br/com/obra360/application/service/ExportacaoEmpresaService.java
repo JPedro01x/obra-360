@@ -1,6 +1,5 @@
 package br.com.obra360.application.service;
-
-import br.com.obra360.application.port.out.DocumentStoragePort;
+import br.com.obra360.application.port.out.ArquivoPrivadoPort;
 import br.com.obra360.domain.entity.*;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -18,7 +17,7 @@ import java.security.MessageDigest;
 
 @Service @RequiredArgsConstructor
 public class ExportacaoEmpresaService {
-    private final EntityManager em;private final ObjectMapper json;private final DocumentStoragePort storage;
+    private final EntityManager em;private final ObjectMapper json;private final ArquivoPrivadoPort storage;
     private static final int MAX_BYTES=25*1024*1024,MAX_ROWS=10000;
     private static final List<String> DIRECT=List.of("UsuarioEntity","ProjetoObraEntity","FornecedorB2BEntity","ItemEstoqueEntity","ContratoServicoEntity","CotacaoB2BEntity","AcessoExternoEntity","LogAuditoriaEntity","ModeloObraEntity","ModeloRevisaoEntity","RhAfastamentoEntity","RhBeneficioEntity","RhCandidatoEntity","RhDocumentoEntity","RhEstruturaEntity","RhFolhaEntity","RhFuncionarioEntity","RhHistoricoEntity","RhLancamentoEntity","RhPontoEntity","RhTreinamentoEntity","RhVagaEntity","SolicitacaoAtendimentoEntity","OrcamentoObraEntity","TituloFinanceiroEntity","BaixaFinanceiraEntity","ExtratoBancarioEntity","PedidoMateriaisEntity","ItemPedidoMateriaisEntity","EventoPedidoEntity");
     private static final String PROJECT="e.projetoObraId in (select p.id from ProjetoObraEntity p where p.empresaId=:t)";

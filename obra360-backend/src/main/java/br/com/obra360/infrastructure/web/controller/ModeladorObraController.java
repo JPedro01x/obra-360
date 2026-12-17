@@ -1,7 +1,6 @@
 package br.com.obra360.infrastructure.web.controller;
 
 import br.com.obra360.application.service.*;
-import br.com.obra360.application.usecase.ConsultarModelosObra;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.persistence.*;
@@ -28,7 +27,6 @@ import java.util.*;
 @RestController @RequestMapping("/api/v1/workspace/modelador") @RequiredArgsConstructor @Transactional
 @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ARQUITETO','MESTRE_OBRA','AUDITOR','INCORPORADOR')")
 public class ModeladorObraController {
-    private final ConsultarModelosObra consultas;
     private final EntityManager em;
     private final OperacaoService operation;
     private final ModeloDocumentoService documents;
@@ -62,8 +60,9 @@ public class ModeladorObraController {
     }
     @GetMapping("/modelos") @Transactional(readOnly=true)
     public Map<String,Object> list(@RequestParam Long projetoObraId,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="25") int size,@RequestParam(defaultValue="false") boolean incluirArquivados){
-        var result=consultas.listar(tenant(),projetoObraId,page,size,incluirArquivados);
-        return Map.of("items",result.items(),"total",result.total(),"page",result.page(),"size",result.size());
+        operation.project(projetoObraId);page(page,size);String where=" from ModeloObraEntity e where e.empresaId=:t and e.projetoObraId=:p"+(incluirArquivados?"":" and e.arquivado=false");
+        var list=em.createQuery("select e"+where+" order by e.atualizadoEm desc,e.id desc",ModeloObraEntity.class).setParameter("t",tenant()).setParameter("p",projetoObraId).setFirstResult(page*size).setMaxResults(size).getResultList();
+        long count=em.createQuery("select count(e)"+where,Long.class).setParameter("t",tenant()).setParameter("p",projetoObraId).getSingleResult();return Map.of("items",list.stream().map(this::summary).toList(),"total",count,"page",page,"size",size);
     }
     @PostMapping("/modelos") @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ARQUITETO')")
@@ -75,7 +74,7 @@ public class ModeladorObraController {
         e.setDocumento(documents.encode(new ModeloDocumento(1,List.of(new ModeloDocumento.Pavimento(UUID.randomUUID().toString(),"Térreo",0.0,2.8)),List.of())));em.persist(e);em.flush();revision(e,"Criação de modelo vazio",a);return detail(e);
     }
     @GetMapping("/modelos/{id}") @Transactional(readOnly=true)
-    public Map<String,Object> get(@PathVariable Long id){return consultas.detalhes(tenant(),id);}
+    public Map<String,Object> get(@PathVariable Long id){return detail(own(id,false));}
     @PostMapping("/modelos/{id}/duplicar") @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','ENGENHEIRO','ARQUITETO')")
     public Map<String,Object> duplicate(@PathVariable Long id,@Valid @RequestBody CreateRequest r,Authentication a){
@@ -107,7 +106,7 @@ public class ModeladorObraController {
         var current = references.find(e.getReferenciaId(), tenant());
         Long referenceId = e.getReferenciaId();
         if (metadata != null) {
-            referenceId = references.save(tenant(), metadata, file, r.documento()).getId();
+            referenceId = references.save(tenant(), current, metadata, file, r.documento()).getId();
         } else if (r.removerReferencia() || (current != null && r.documento().pavimentos().stream()
                 .noneMatch(floor -> floor.id().equals(current.getPavimentoId())))) {
             referenceId = null;

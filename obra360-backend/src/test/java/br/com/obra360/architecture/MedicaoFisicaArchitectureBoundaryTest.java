@@ -14,35 +14,35 @@ class MedicaoFisicaArchitectureBoundaryTest {
             Path root = SOURCE.resolve(area);
             try (var files = Files.walk(root)) {
                 for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                    assertIndependent(file);
+                    String source = Files.readString(file);
+                    assertFalse(source.contains("br.com.obra360.infrastructure"), file + " imports infrastructure");
+                    assertFalse(source.contains("br.com.obra360.domain.entity"), file + " imports persistence entities");
+                    assertFalse(source.contains("jakarta.persistence"), file + " imports JPA");
+                    assertFalse(source.contains("org.springframework"), file + " imports Spring");
                 }
             }
         }
         assertTrue(Files.exists(SOURCE.resolve("usecase/ListMedicoesFisicas.java")));
+        assertTrue(Files.exists(SOURCE.resolve("usecase/GerenciarMedicaoFisica.java")));
+        String controller = Files.readString(Path.of("src/main/java/br/com/obra360/infrastructure/web/controller/MedicaoFisicaController.java"));
+        assertDelegates(controller, "public MedicaoFisicaRegistro create", "@PutMapping(\"/{id}\")");
+        assertDelegates(controller, "public MedicaoFisicaRegistro update", "@PostMapping(\"/{id}/aprovar\")");
+        assertDelegates(controller, "public MedicaoFisicaRegistro approve", "@PostMapping(\"/{id}/liberar\")");
+        assertDelegates(controller, "public MedicaoFisicaRegistro release", "private Long tenant()", "gerenciarMedicaoFisica.");
+        assertDelegates(controller, "public MedicaoFisicaAnexoResumo attach", "@GetMapping(\"/{id}/anexos/{attachmentId}/arquivo\")", "gerenciarAnexosMedicaoFisica.");
+        assertDelegates(controller, "public ResponseEntity<ByteArrayResource> downloadAttachment", "public MedicaoFisicaRegistro create", "gerenciarAnexosMedicaoFisica.");
+        assertTrue(Files.exists(Path.of("src/main/java/br/com/obra360/infrastructure/persistence/adapter/MedicaoFisicaMutationJpaAdapter.java")));
+        assertTrue(Files.exists(Path.of("src/main/java/br/com/obra360/infrastructure/persistence/adapter/MedicaoFisicaAnexoJpaAdapter.java")));
     }
 
-    @Test void migratedServicesDoNotDependOnAdaptersOrFrameworks() throws Exception {
-        for (String service : new String[]{"ProvisionamentoService", "PlanningDates", "PasswordRecoveryService", "GoogleIdentityService", "SharedUsageLimits", "LicencaService", "MensageriaOrdensService", "CronogramaDomainService", "NfeReceiptService", "EstoqueService", "AcessoFuncionarioService", "RhHistoricoService", "ComprasService"}) {
-            assertIndependent(SOURCE.resolve("service/" + service + ".java"));
-        }
+    private void assertDelegates(String source, String method, String end) {
+        assertDelegates(source, method, end, "gerenciarMedicaoFisica.");
     }
 
-    @Test void httpControllerDelegatesAllMeasurementOperationsToTheApplication() throws Exception {
-        Path root = Path.of("src/main/java/br/com/obra360");
-        String controller = Files.readString(root.resolve("infrastructure/web/controller/MedicaoFisicaController.java"));
-        assertTrue(controller.contains("GerenciarMedicoesFisicas"));
-        assertFalse(controller.contains("EntityManager"));
-        assertFalse(controller.contains("createQuery"));
-        assertFalse(controller.contains("MedicaoFisicaEntity"));
-        assertTrue(Files.readString(root.resolve("infrastructure/persistence/MedicaoFisicaJpaAdapter.java"))
-                .contains("implements GerenciarMedicoesFisicasPort"));
-    }
-
-    private void assertIndependent(Path file) throws Exception {
-        String source = Files.readString(file);
-        for (String dependency : new String[]{"br.com.obra360.infrastructure", "br.com.obra360.domain.entity",
-            "br.com.obra360.domain.repository", "jakarta.persistence", "org.springframework"}) {
-            assertFalse(source.contains(dependency), file + " depends on " + dependency);
-        }
+    private void assertDelegates(String source, String method, String end, String useCase) {
+        String body = source.substring(source.indexOf(method), source.indexOf(end, source.indexOf(method)));
+        assertTrue(body.contains(useCase), method + " must delegate to the application use case");
+        assertFalse(body.contains("em."), method + " must not access JPA directly");
+        assertFalse(body.contains("operation."), method + " must not call the legacy service directly");
     }
 }

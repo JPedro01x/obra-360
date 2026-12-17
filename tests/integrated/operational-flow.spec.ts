@@ -3,6 +3,7 @@ import { acceptTermsIfNeeded } from '../accept-terms';
 import { readFile } from 'node:fs/promises';
 import { localCalendarDate } from '../local-calendar';
 import { financialPilot } from './financial-pilot';
+import * as THREE from 'three';
 
 // No HTTP mocks. This journey uses a separate API on 8081, an in-memory test
 // database and files under target/e2e-documents, never the operational database.
@@ -182,8 +183,7 @@ test('complete operation through browser, API and database', async ({
   await page.getByLabel('Sair da plataforma').click();
   await login(password);
   await navigate(page, 'Requisições e pedidos');
-  await page.getByRole('button', { name: 'Emitir pedido e conta a pagar', exact: true }).click();
-  await page.getByLabel('Vencimento informado pelo fornecedor', { exact: true }).fill(future);
+  await page.getByRole('button', { name: 'Registrar pedido no Obra360', exact: true }).click();
   await save(page);
   await page.getByRole('button', { name: 'Confirmar recebimento integral', exact: true }).click();
   await save(page);
@@ -366,16 +366,17 @@ test('complete operation through browser, API and database', async ({
   await page.getByLabel('Nome completo', { exact: true }).fill('Funcionário E2E');
   await page.getByLabel('CPF (somente dígitos)', { exact: true }).fill('52998224725');
   await page.getByLabel('E-mail', { exact: true }).fill('employee-e2e@test.invalid');
-  const employeeInitialPassword = 'SenhaInicialFuncionarioE2e@12345';
-  await page.getByLabel('Senha inicial da plataforma', { exact: true }).fill(employeeInitialPassword);
   await page.getByLabel('Data de admissão', { exact: true }).fill(today);
   await select(page, 'Departamento', 'Operações E2E');
-  await select(page, 'Função / cargo', 'Técnico E2E');
+  await select(page, 'Cargo', 'Técnico E2E');
   await page.getByLabel('Salário base / valor contratual (R$)', { exact: true }).fill('3000');
   await page.getByRole('button', { name: 'Salvar RH', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Acesso do funcionário criado', exact: true }),
   ).toBeVisible();
+  const employeeInitialPassword = await page
+    .getByLabel('Senha inicial', { exact: true })
+    .inputValue();
   await expect(page.getByLabel('Login (e-mail)', { exact: true })).toHaveValue(
     'employee-e2e@test.invalid',
   );
@@ -581,25 +582,59 @@ test('complete operation through browser, API and database', async ({
   await page.mouse.click(scaleEnd.x, scaleEnd.y);
   await expect(page.getByText('Escala calibrada. A planta está pronta para traçar.')).toBeVisible();
   await referencePlan.scrollIntoViewIfNeeded();
-  // The calibrated 2D plan is recognized and added as 3D walls automatically.
-  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(4);
-  await page.getByRole('button', { name: 'Parede · Parede sugerida 1', exact: true }).click();
-  const recognizedWallWidth = Number(await page.getByLabel('Largura (m)', { exact: true }).inputValue());
-  expect(recognizedWallWidth).toBeGreaterThan(5.5);
-  expect(recognizedWallWidth).toBeLessThan(6.5);
+  const [wallStart, wallEnd] = await endpoints();
+  await page.mouse.move(wallStart.x, wallStart.y);
+  await page.mouse.down();
+  await page.mouse.move(wallEnd.x, wallEnd.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(1);
+  await expect(page.getByLabel('Largura (m)', { exact: true })).toHaveValue('6');
   // Exercise the actual WebGL gizmo before persisting through the real API.
   const originalWallX = Number(
     await page.getByLabel('Posição X (m)', { exact: true }).inputValue(),
   );
-  await page.getByLabel('Posição X (m)', { exact: true }).fill(String(originalWallX + 1));
-  await page.getByRole('button', { name: 'Aplicar propriedades', exact: true }).click();
-  await expect(page.getByLabel('Posição X (m)', { exact: true })).toHaveValue(
-    String(originalWallX + 1),
+  const originalWallZ = Number(
+    await page.getByLabel('Posição Z (m)', { exact: true }).inputValue(),
   );
+  const wallHeight = Number(await page.getByLabel('Altura (m)', { exact: true }).inputValue());
+  const wallDepth = Number(await page.getByLabel('Espessura (m)', { exact: true }).inputValue());
   await page.getByLabel('Modo de visualização do modelo', { exact: true }).selectOption('3d');
   await page.getByRole('button', { name: 'Enquadrar modelo', exact: true }).click();
+  await page.getByRole('button', { name: 'Mover 3D', exact: true }).click();
   const viewport = page.getByRole('img', { name: 'Vista 3D do modelo', exact: true });
   await viewport.scrollIntoViewIfNeeded();
+  const bounds = (await viewport.boundingBox())!,
+    radius = new THREE.Vector3(6, wallHeight, wallDepth).length() * 0.8;
+  const camera = new THREE.PerspectiveCamera(45, bounds.width / bounds.height, 0.01, 50000);
+  camera.position.set(
+    originalWallX + radius,
+    wallHeight / 2 + radius * 0.8,
+    originalWallZ + radius,
+  );
+  camera.lookAt(originalWallX, wallHeight / 2, originalWallZ);
+  camera.updateMatrixWorld();
+  const factor =
+    (camera.position.distanceTo(new THREE.Vector3(originalWallX, 0, originalWallZ)) *
+      1.9 *
+      Math.tan((45 * Math.PI) / 360) *
+      1.05) /
+    4;
+  const projected = (offset: number) => {
+    const p = new THREE.Vector3(originalWallX + offset, 0, originalWallZ).project(camera);
+    return {
+      x: bounds.x + ((p.x + 1) * bounds.width) / 2,
+      y: bounds.y + ((1 - p.y) * bounds.height) / 2,
+    };
+  };
+  const grip = projected(factor * 0.45),
+    destination = projected(factor * 0.45 + 1);
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(destination.x, destination.y, { steps: 12 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => Number(await page.getByLabel('Posição X (m)', { exact: true }).inputValue()))
+    .toBeCloseTo(originalWallX + 1, 1);
   const transformedWallX = Number(
     await page.getByLabel('Posição X (m)', { exact: true }).inputValue(),
   );
@@ -613,9 +648,9 @@ test('complete operation through browser, API and database', async ({
   await page.getByRole('button', { name: 'Adicionar janela', exact: true }).click();
   await page.getByRole('button', { name: 'Adicionar laje', exact: true }).click();
   await page.getByRole('button', { name: 'Desfazer', exact: true }).click();
-  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(6);
+  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(3);
   await page.getByRole('button', { name: 'Refazer', exact: true }).click();
-  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(7);
+  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(4);
   await page.getByText('Pavimento e estrutura', { exact: true }).click();
   await page.getByRole('button', { name: 'Duplicar pavimento', exact: true }).click();
   await expect(page.getByLabel('Pavimento ativo', { exact: true }).locator('option')).toHaveCount(
@@ -646,7 +681,7 @@ test('complete operation through browser, API and database', async ({
     await remotePage
       .getByRole('button', { name: 'Recuperar rascunho do servidor', exact: true })
       .click();
-    await expect(remotePage.locator('.model-element-list').getByRole('button')).toHaveCount(7);
+    await expect(remotePage.locator('.model-element-list').getByRole('button')).toHaveCount(4);
     await expect(remotePage.getByText('Alterações não salvas', { exact: true })).toBeVisible();
   } finally {
     await secondDevice.close();
@@ -664,15 +699,13 @@ test('complete operation through browser, API and database', async ({
   );
   await page.getByRole('button', { name: 'Salvar modelo', exact: true }).click();
   const savedBody = await (await savedGeometry).json();
-  const savedWalls = savedBody.documento.elementos.filter(
-    (e: { tipo: string }) => e.tipo === 'PAREDE',
-  );
-  expect(savedWalls).toHaveLength(8);
   expect(
-    savedWalls.some(
-      (e: { x: number; rotacao: number }) =>
-        Math.abs(e.x - transformedWallX) < 0.0001 && e.rotacao === 30,
-    ),
+    savedBody.documento.elementos.filter((e: { tipo: string }) => e.tipo === 'PAREDE'),
+  ).toHaveLength(2);
+  expect(
+    savedBody.documento.elementos
+      .filter((e: { tipo: string }) => e.tipo === 'PAREDE')
+      .every((e: { x: number }) => Math.abs(e.x - transformedWallX) < 0.0001),
   ).toBe(true);
   await removedDraft;
   await expect(page.getByText('Salvo · revisão 2', { exact: true })).toBeVisible();
@@ -708,7 +741,7 @@ test('complete operation through browser, API and database', async ({
   await expect(page.getByLabel('Pavimento ativo', { exact: true }).locator('option')).toHaveCount(
     2,
   );
-  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(7);
+  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(4);
   await page.screenshot({ path: testInfo.outputPath('modelador-2d-3d.png'), fullPage: true });
   const exportEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Exportar projeto JSON', exact: true }).click();
@@ -716,16 +749,11 @@ test('complete operation through browser, API and database', async ({
   const modelPath = testInfo.outputPath('modelo.json');
   await modelExport.saveAs(modelPath);
   const modelJson = JSON.parse(await readFile(modelPath, 'utf8'));
-  expect(
-    modelJson.documento.elementos.filter((e: { tipo: string }) => e.tipo === 'PAREDE'),
-  ).toHaveLength(8);
-  expect(modelJson.documento.elementos).toHaveLength(14);
-  expect(
-    modelJson.documento.elementos.find(
-      (e: { tipo: string; rotacao: number; x: number }) =>
-        e.tipo === 'PAREDE' && e.rotacao === 30 && Math.abs(e.x - transformedWallX) < 0.0001,
-    ),
-  ).toBeDefined();
+  expect(modelJson.documento.elementos).toHaveLength(8);
+  expect(modelJson.documento.elementos.find((e: any) => e.tipo === 'PAREDE')).toMatchObject({
+    largura: 6,
+    rotacao: 30,
+  });
   await page.getByText('Compartilhar planta com o cliente', { exact: true }).click();
   await page
     .getByRole('combobox', { name: 'Unidade para publicar', exact: true })
@@ -748,11 +776,9 @@ test('complete operation through browser, API and database', async ({
     .locator('.model-element-list')
     .getByRole('button')
     .filter({ hasText: 'Parede' })
-    .first()
     .click();
-  await page.getByLabel('Nome do elemento', { exact: true }).fill('Parede editada E2E');
+  await page.getByLabel('Posição X (m)', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Aplicar propriedades', exact: true }).click();
-  await expect(page.getByText('Alteração local. Salve para registrar uma revisão.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Salvar modelo', exact: true }).click();
   await expect(page.getByText('Salvo · revisão 2', { exact: true })).toBeVisible();
   await page.getByText('Revisões salvas · 2', { exact: true }).click();
@@ -807,6 +833,7 @@ test('complete operation through browser, API and database', async ({
   await page.getByRole('button', { name: 'Novo modelo', exact: true }).click();
   await page.getByLabel('Nome do novo modelo', { exact: true }).fill('Planta anotada E2E');
   await page.getByRole('button', { name: 'Criar modelo vazio', exact: true }).click();
+  await expect(page.getByLabel('Nome do modelo', { exact: true })).toHaveValue('Planta anotada E2E');
   const specs = [
     { x: 2, z: 0, width: 4, angle: 0 },
     { x: 4, z: 1.5, width: 3, angle: -90 },

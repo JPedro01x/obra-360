@@ -4,7 +4,7 @@ import { USER_ROLES } from '../data/mockData';
 import { RoleSimulationModal } from './RoleSimulationModal';
 import { 
   ShieldCheck, KeyRound, Sun, Moon, LogOut, User, Building, 
-  ChevronDown, Search, Bell, Sparkles, Command, Activity, Compass, Flame
+  ChevronDown, Search, Bell, Sparkles, Command, Activity, Compass, Flame, Menu, X
 } from 'lucide-react';
 
 interface TopHeaderBarProps {
@@ -18,6 +18,8 @@ interface TopHeaderBarProps {
   activeProject?: Project;
   activeTab: string;
   onOpenCommandPalette: () => void;
+  mobileNavOpen: boolean;
+  onToggleMobileNav: () => void;
 }
 
 export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
@@ -30,7 +32,9 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
   activeCompany,
   activeProject,
   activeTab,
-  onOpenCommandPalette
+  onOpenCommandPalette,
+  mobileNavOpen,
+  onToggleMobileNav
 }) => {
   const roleObj: UserRole = USER_ROLES[currentRole];
   const isDark = theme === 'dark';
@@ -85,18 +89,29 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
 
   return (
     <>
-      <header className={`border-b backdrop-blur-2xl sticky top-0 z-20 px-4 lg:px-8 py-3 transition-colors ${
+      <header className={`legacy-topbar border-b backdrop-blur-2xl sticky top-0 z-20 px-4 lg:px-8 py-3 transition-colors ${
         isDark ? 'bg-[#121214]/90 border-[#27272a]' : 'bg-white/90 border-zinc-200 shadow-sm'
       }`}>
         <div className="flex items-center justify-between gap-4 min-w-0">
           
           {/* Left: Breadcrumbs / Active Context Indicator */}
           <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
+            <button
+              type="button"
+              className="legacy-mobile-nav-toggle"
+              data-testid="mobile-nav-toggle"
+              aria-label={mobileNavOpen ? 'Fechar navegação' : 'Abrir navegação'}
+              aria-expanded={mobileNavOpen}
+              aria-controls="legacy-main-navigation"
+              onClick={onToggleMobileNav}
+            >
+              {mobileNavOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
+            </button>
             <div className="flex items-center gap-2 text-xs font-mono min-w-0 overflow-hidden">
               <span className="font-extrabold text-orange-500 flex items-center gap-1 text-sm shrink-0">
                 <Flame className="w-4 h-4" /> Obra360
               </span>
-              <span className="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 whitespace-nowrap shrink-0">
+              <span className="legacy-saas-badge text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-orange-500/10 text-orange-500 border border-orange-500/20 whitespace-nowrap shrink-0">
                 SaaS Enterprise
               </span>
               <span className="text-zinc-500 hidden sm:inline">/</span>
@@ -169,7 +184,7 @@ export const TopHeaderBar: React.FC<TopHeaderBarProps> = ({
                 <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-600 to-amber-500 text-white font-black text-xs flex items-center justify-center shadow-md shadow-orange-500/20">
                   {userInitials}
                 </div>
-                <div className="text-left max-w-[130px] sm:max-w-[160px] min-w-0 overflow-hidden">
+                <div className="legacy-profile-copy text-left max-w-[130px] sm:max-w-[160px] min-w-0 overflow-hidden">
                   <div className="text-xs font-extrabold leading-none truncate">{userName}</div>
                   <div className="text-[10px] text-zinc-400 font-medium leading-tight mt-0.5 truncate">{roleObj.title}</div>
                 </div>

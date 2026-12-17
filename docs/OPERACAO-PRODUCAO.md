@@ -2,12 +2,6 @@
 
 > **Estado da instância hospedada em 09/12/2026:** o Render marcou como `Live` o commit `5c82df6`; os logs desse início registraram conexão ao Neon, validação de 48 migrações e conexão do driver MongoDB. A instância é identificada como `obra360-demo` e está no plano gratuito. Isso comprova inicialização e health check naquela publicação, não aceite de cliente, restauração, SLA ou prontidão comercial. Consulte [STATUS-PRODUCAO-2026-12-09.md](STATUS-PRODUCAO-2026-12-09.md). As instruções Compose abaixo são para uma instalação própria e não descrevem a topologia hospedada.
 
-### Render: persistência de documentos
-
-O Blueprint atual [render.yaml](../render.yaml) mantém a instância gratuita, que não oferece disco persistente. O armazenamento de documentos usa o sistema de arquivos local; uploads nesse serviço podem ser apagados em reinícios e deploys. O arquivo [render.production.yaml](../render.production.yaml) prepara um Blueprint separado com disco em `/var/data`, caminho configurado para `/var/data/documentos`, limite de arquivos de 4 GiB e e-mail SMTP configurável. Ele usa compute pago e disco persistente; **não aplique nem sincronize esse Blueprint sem revisar o custo e as credenciais do banco, SMTP e domínio**. Um disco Render atende uma única instância e impede escalonamento horizontal e deploy sem indisponibilidade. Para escalar, migre os documentos para armazenamento de objetos antes de adicionar instâncias. Consulte [discos persistentes](https://render.com/docs/disks) e [limitações do plano gratuito](https://render.com/docs/free).
-
-Arquivos de referência do modelador 2D/3D são armazenados no PostgreSQL para sobreviver a reinícios e deploys do serviço gratuito. Referências criadas antes dessa mudança ainda dependem do arquivo local; se esse arquivo já tiver sido removido pelo Render, é necessário importar a planta novamente e salvar uma revisão do modelo.
-
 ## Topologia e perfis de banco
 
 O caminho suportado para o piloto é um único host com Docker Compose: o serviço `db` usa PostgreSQL 18.6; `app` executa Spring Boot no perfil `prod`, aplica as migrações Flyway e mantém os documentos no volume `documents`; `proxy` usa Caddy para HTTPS. O PostgreSQL fica somente na rede interna `database`, e apenas o proxy publica as portas 80 e 443. A aplicação não publica sua porta diretamente. O diretório local de documentos exige **uma única instância escritora**; não aumente réplicas nem compartilhe esse volume entre hosts. A rede `172.30.86.0/24` configurada no Compose precisa estar livre no host.

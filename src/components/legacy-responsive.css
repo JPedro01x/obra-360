@@ -1,0 +1,158 @@
+html,
+body,
+#root {
+  min-width: 0;
+  max-width: 100%;
+}
+
+body {
+  overflow-x: clip;
+}
+
+.legacy-app-shell,
+.legacy-app-main,
+.legacy-page-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.legacy-mobile-nav-toggle,
+.legacy-mobile-nav-backdrop {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .legacy-mobile-nav-toggle {
+    display: inline-flex;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid currentColor;
+    border-color: rgb(148 163 184 / 35%);
+    border-radius: 12px;
+    background: transparent;
+    color: inherit;
+  }
+
+  .legacy-sidebar {
+    position: fixed !important;
+    inset: 0 auto 0 0;
+    z-index: 50 !important;
+    width: min(18rem, 88vw) !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: 100dvh;
+    transform: translateX(-102%);
+    visibility: hidden;
+    transition: transform 220ms ease, visibility 220ms ease;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .legacy-sidebar[data-mobile-open='true'] {
+    transform: translateX(0);
+    visibility: visible;
+  }
+
+  .legacy-sidebar [data-testid^='nav-tab-'] {
+    min-height: 46px;
+  }
+
+  .legacy-mobile-nav-backdrop.is-open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: rgb(3 7 18 / 65%);
+    backdrop-filter: blur(2px);
+  }
+
+  .legacy-app-main {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+}
+
+@media (max-width: 600px) {
+  .legacy-topbar {
+    padding: max(8px, env(safe-area-inset-top)) 10px 8px;
+  }
+
+  .legacy-topbar > div {
+    gap: 8px;
+  }
+
+  .legacy-topbar .legacy-saas-badge,
+  .legacy-topbar .legacy-profile-copy,
+  .legacy-topbar .text-zinc-500.hidden.sm\:inline {
+    display: none;
+  }
+
+  .legacy-topbar .legacy-mobile-nav-toggle {
+    width: 42px;
+    height: 42px;
+    flex-basis: 42px;
+  }
+
+  .legacy-page-content {
+    padding: 12px;
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+
+  .legacy-page-content > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .legacy-app-shell :where(input, select, textarea, button) {
+    max-width: 100%;
+  }
+
+  .legacy-app-shell :where(input:not([type='checkbox']):not([type='radio']), select, textarea) {
+    min-height: 42px;
+  }
+
+  .legacy-app-shell :where(img, video, canvas, svg) {
+    max-width: 100%;
+  }
+
+  .legacy-app-shell :where(table) {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .legacy-app-shell :where(.overflow-x-auto) {
+    max-width: 100%;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 380px) {
+  .legacy-topbar {
+    padding-inline: 8px;
+  }
+
+  .legacy-topbar .legacy-profile-copy,
+  .legacy-topbar [data-testid='user-profile-menu-btn'] > svg {
+    display: none;
+  }
+
+  .legacy-page-content {
+    padding-inline: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .legacy-sidebar {
+    transition: none;
+  }
+}

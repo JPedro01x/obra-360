@@ -3,9 +3,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { BuildingElement, ConstructionOccurrence, Project, RoleId, ThemeMode } from '../types';
 import { INITIAL_OCCURRENCES, USER_ROLES, getDefaultElementsForProject } from '../data/mockData';
-import { renderPlanReference, type OpenPlanReference } from '../services/planReference';
-import { recognizeWalls } from '../services/wallRecognition';
-import type { IfcReadResult } from '../services/RealIfcParser';
 import { 
   Box, Eye, Layers, Calendar, CheckCircle2, Clock, 
   AlertCircle, Sparkles, Upload, FileText, ChevronRight, Check, X, Move, Plus, Trash2, Sliders, Lock, Search, Building2, MapPin, Play, Pause, RefreshCw, AlertTriangle, ShieldCheck, Camera, FolderPlus, FileUp 
@@ -20,6 +17,7 @@ interface BimViewer3DProps {
   onUpdateElementPosition: (id: string, pos: [number, number, number]) => void;
   onAddElement: (elem: Omit<BuildingElement, 'id' | 'lastUpdatedAt'>) => void;
   onDeleteElement: (id: string) => void;
+  onImportFloorPlan: (presetName: string) => void;
   onResetModel?: (newElements: BuildingElement[], title?: string) => void;
   onSendToast: (type: 'success' | 'info' | 'warning' | 'error', title: string, msg: string) => void;
 }
@@ -33,6 +31,7 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
   onUpdateElementPosition,
   onAddElement,
   onDeleteElement,
+  onImportFloorPlan,
   onResetModel,
   onSendToast
 }) => {
@@ -70,23 +69,13 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
   // Modals & Panels
   const [showAiModal, setShowAiModal] = useState<boolean>(false);
   const [isAiProcessing, setIsAiProcessing] = useState<boolean>(false);
-  const [planReference, setPlanReference] = useState<OpenPlanReference | null>(null);
-  const [planDistanceMeters, setPlanDistanceMeters] = useState('5');
-  const [planCalibration, setPlanCalibration] = useState<{ x: number; z: number } | null>(null);
-  const [isPlanCalibrating, setIsPlanCalibrating] = useState(false);
-  const [planError, setPlanError] = useState('');
+  const [aiStep, setAiStep] = useState<number>(0);
+  const [selectedPreset, setSelectedPreset] = useState<string>('Casa 3 Quartos (120m²)');
 
   // Model Manager Modal & IFC Parser State
   const [showModelManagerModal, setShowModelManagerModal] = useState<boolean>(false);
   const [isParsingIfc, setIsParsingIfc] = useState<boolean>(false);
   const [ifcFileName, setIfcFileName] = useState<string>('');
-  const ifcWorkerRef = useRef<Worker | null>(null);
-  const ifcTimeoutRef = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    ifcWorkerRef.current?.terminate();
-    if (ifcTimeoutRef.current !== null) window.clearTimeout(ifcTimeoutRef.current);
-  }, []);
 
   const selectedElement = elements.find((e) => e.id === selectedElementId);
   const userPermissions = USER_ROLES[currentRole]?.permissions || [];
@@ -170,8 +159,7 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
     // Base 3D Geometry adapting to Active Project Type
     const projectType = activeProject?.type || 'Casas Residenciais';
 
-    const hasImportedPlanGeometry = elements.some((element) => !!element.geometry3d);
-    if (elements.length > 0 && !hasImportedPlanGeometry) {
+    if (elements.length > 0) {
       if (projectType === 'Galpões Logísticos') {
         // --- GEOMETRIA: GALPÃO LOGÍSTICO / ESTRUTURA METÁLICA ---
         // 1. Piso Industrial Amplo Nivelado a Laser
@@ -473,33 +461,7 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
 
     // Dynamic Elements added by user
     elements.forEach((elem) => {
-      if (elem.geometry3d && elem.position) {
-        let geometry: THREE.BufferGeometry;
-        if (elem.geometry3d.positionsBase64 && elem.geometry3d.indicesBase64) {
-          const decode = (encoded: string) => Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
-          const positionsBytes = decode(elem.geometry3d.positionsBase64);
-          const indicesBytes = decode(elem.geometry3d.indicesBase64);
-          if (positionsBytes.byteLength % 12 !== 0 || indicesBytes.byteLength % 12 !== 0) return;
-          geometry = new THREE.BufferGeometry();
-          geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positionsBytes.buffer), 3));
-          geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(indicesBytes.buffer), 1));
-          geometry.computeVertexNormals();
-        } else {
-          geometry = new THREE.BoxGeometry(
-            elem.geometry3d.width,
-            elem.geometry3d.height,
-            elem.geometry3d.depth,
-          );
-        }
-        const material = new THREE.MeshStandardMaterial({ color: elem.geometry3d.color || 0xd97706, roughness: 0.82, side: THREE.DoubleSide });
-        const wall = new THREE.Mesh(geometry, material);
-        wall.position.set(elem.position[0], elem.position[1], elem.position[2]);
-        wall.rotation.y = elem.geometry3d.rotationY;
-        wall.castShadow = true;
-        wall.receiveShadow = true;
-        wall.userData = { id: elem.id, name: elem.name };
-        meshesGroup.add(wall);
-      } else if (elem.assignedWeek <= selectedWeek && elem.position && (elem.position[0] !== 0 || elem.position[1] !== 0 || elem.position[2] !== 0)) {
+      if (elem.assignedWeek <= selectedWeek && elem.position && (elem.position[0] !== 0 || elem.position[1] !== 0 || elem.position[2] !== 0)) {
         const dynGeo = elem.category === 'Estrutura' 
           ? new THREE.BoxGeometry(0.6, 3.2, 0.6) 
           : new THREE.BoxGeometry(2.5, 3.0, 0.3);
@@ -514,18 +476,6 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
     });
 
     scene.add(meshesGroup);
-    if (hasImportedPlanGeometry) {
-      const bounds = new THREE.Box3().setFromObject(meshesGroup);
-      const size = bounds.getSize(new THREE.Vector3());
-      const center = bounds.getCenter(new THREE.Vector3());
-      const span = Math.max(size.x, size.y, size.z, 1);
-      const distance = span * 1.8;
-      controls.target.copy(center);
-      camera.position.set(center.x + distance * 0.75, center.y + distance * 0.65, center.z + distance);
-      camera.far = Math.max(1000, distance * 5);
-      camera.updateProjectionMatrix();
-      controls.update();
-    }
 
     // Raycaster Click Selection
     const raycaster = new THREE.Raycaster();
@@ -574,223 +524,49 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
       cancelAnimationFrame(animationFrameId);
       domElem.removeEventListener('click', handleCanvasClick);
       window.removeEventListener('resize', handleResize);
-      const geometries = new Set<THREE.BufferGeometry>();
-      const materials = new Set<THREE.Material>();
-      meshesGroup.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        geometries.add(object.geometry);
-        for (const material of Array.isArray(object.material) ? object.material : [object.material])
-          materials.add(material);
-      });
-      geometries.forEach((geometry) => geometry.dispose());
-      materials.forEach((material) => material.dispose());
       renderer.dispose();
     };
   }, [elements, isDark, viewMode, selectedWeek, activeProject?.id, activeProject?.type]);
 
-  // IFC STEP import with real geometry parsing in a dedicated worker.
+  // IFC / BIM File Import Simulation Handler
   const handleUploadIfcFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
     if (!file) return;
-    ifcWorkerRef.current?.terminate();
-    if (ifcTimeoutRef.current !== null) window.clearTimeout(ifcTimeoutRef.current);
+
     setIfcFileName(file.name);
     setIsParsingIfc(true);
-    const worker = new Worker(new URL('../services/IfcWorker.ts', import.meta.url), { type: 'module' });
-    ifcWorkerRef.current = worker;
-    const finish = () => {
-      if (ifcTimeoutRef.current !== null) window.clearTimeout(ifcTimeoutRef.current);
-      ifcTimeoutRef.current = null;
-      ifcWorkerRef.current = null;
-      worker.terminate();
+
+    setTimeout(() => {
       setIsParsingIfc(false);
-    };
-    ifcTimeoutRef.current = window.setTimeout(() => {
-      finish();
-      onSendToast('error', 'Leitura IFC excedeu o tempo', 'Tente um IFC menor ou simplifique as geometrias do arquivo.');
-    }, 60000);
-    worker.onmessage = (event: MessageEvent<{ result?: IfcReadResult; error?: string }>) => {
-      finish();
-      if (event.data.error || !event.data.result) {
-        onSendToast('error', 'Falha ao importar IFC', event.data.error || 'O leitor não retornou dados.');
-        return;
-      }
-      const result = event.data.result;
-      const meshes = result.modelMeshes || [];
-      if (!meshes.length) {
-        onSendToast('error', 'IFC sem geometria renderizável', 'O arquivo foi lido, mas não contém malhas compatíveis para exibição 3D.');
-        return;
-      }
-      const projectId = activeProject?.id || 'PRJ-NEW';
-      const importedAt = new Date().toLocaleString('pt-BR');
-      const imported: BuildingElement[] = meshes.map((mesh) => {
-        const type = mesh.sourceType.toLowerCase();
-        const category: BuildingElement['category'] = /wall|door|window|curtainwall/.test(type)
-          ? 'Alvenaria'
-          : /pipe|duct|cable|flow|distribution/.test(type)
-            ? 'Instalações'
-            : /footing|pile|foundation/.test(type)
-              ? 'Fundação'
-              : /roof|covering|stair|ramp|plate/.test(type)
-                ? 'Acabamento'
-                : 'Estrutura';
-        return {
-          id: `${projectId}-IFC-${mesh.sourceExpressId}-${mesh.sourceGlobalId.slice(0, 8)}`,
-          projectId,
-          name: mesh.sourceName || `${mesh.sourceType} #${mesh.sourceExpressId}`,
-          category,
-          status: 'PLANEJADO',
-          progressPercent: 0,
-          assignedWeek: 1,
-          materialUsed: 'Material informado no IFC',
-          lastUpdatedBy: USER_ROLES[currentRole].title,
-          lastUpdatedAt: importedAt,
-          position: [mesh.x, mesh.y, mesh.z],
-          geometry3d: {
-            width: mesh.largura,
-            height: mesh.altura,
-            depth: mesh.profundidade,
-            rotationY: 0,
-            positionsBase64: mesh.positionsBase64,
-            indicesBase64: mesh.indicesBase64,
-            color: mesh.cor,
-          },
-        };
-      });
-      if (onResetModel) onResetModel(imported, `Arquivo IFC "${file.name}" importado`);
-      else imported.forEach(({ id: _id, lastUpdatedAt: _updatedAt, ...element }) => onAddElement(element));
       setShowModelManagerModal(false);
-      const omitted = result.omittedGeometryCount || 0;
-      onSendToast(
-        'success',
-        'Importação IFC concluída',
-        `${imported.length} malha(s) real(is) importada(s) de ${file.name}.${omitted ? ` ${omitted} elemento(s) sem geometria foram ignorados.` : ''}`,
-      );
-    };
-    worker.onerror = () => {
-      finish();
-      onSendToast('error', 'Falha ao ler IFC', 'Não foi possível iniciar ou concluir o leitor de geometria IFC.');
-    };
-    worker.postMessage({ file, includeGeometry: true });
+
+      const pId = activeProject?.id || 'PRJ-NEW';
+      const parsedElements: BuildingElement[] = [
+        { id: `${pId}-IFC-1`, projectId: pId, name: `[IFC] Fundação Radier (${file.name})`, category: 'Fundação', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 1, materialUsed: 'Concreto Fck 35MPa', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 0.3, 0] },
+        { id: `${pId}-IFC-2`, projectId: pId, name: `[IFC] Pilares Estruturais IfcColumn (${file.name})`, category: 'Estrutura', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 2, materialUsed: 'Concreto Armado CA-50', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 2.8, 0] },
+        { id: `${pId}-IFC-3`, projectId: pId, name: `[IFC] Vigas & Lajes IfcBeam/IfcSlab`, category: 'Estrutura', status: 'EM_EXECUCAO', progressPercent: 70, assignedWeek: 3, materialUsed: 'Laje Protendida H16', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 4.6, 0] },
+        { id: `${pId}-IFC-4`, projectId: pId, name: `[IFC] Paredes de Vedação IfcWallStandardCase`, category: 'Alvenaria', status: 'EM_EXECUCAO', progressPercent: 45, assignedWeek: 4, materialUsed: 'Alvenaria e Esquadrias', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [-4.9, 2.8, 0] },
+        { id: `${pId}-IFC-5`, projectId: pId, name: `[IFC] Cobertura Técnica IfcRoof`, category: 'Acabamento', status: 'PLANEJADO', progressPercent: 0, assignedWeek: 5, materialUsed: 'Cobertura Estrutural', lastUpdatedBy: 'IFC OpenBIM Parser', lastUpdatedAt: 'Agora', position: [0, 6.2, 0] }
+      ];
+
+      if (onResetModel) {
+        onResetModel(parsedElements, `Arquivo "${file.name}" Importado com Sucesso`);
+      }
+      onSendToast('success', 'Arquivo BIM IFC Importado', `Modelo 3D extraído com sucesso a partir de ${file.name}.`);
+    }, 1800);
   };
 
   // AI 2D -> 3D Generation Simulation Handler
-  const handlePlanFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    setPlanError('');
-    setPlanCalibration(null);
-    setIsPlanCalibrating(false);
-    setPlanReference(null);
+  const startAiGeneration = () => {
     setIsAiProcessing(true);
-    try {
-      const rendered = await renderPlanReference(file, 1);
-      setPlanReference({
-        ...rendered.reference,
-        file,
-        page: 1,
-        pages: rendered.pages,
-        floorId: `${activeProject?.id || 'projeto'}-terreo`,
-        calibrated: false,
-      });
-      setPlanDistanceMeters('5');
-      setPlanError('');
-    } catch (error) {
-      setPlanError(error instanceof Error ? error.message : 'Não foi possível abrir a planta.');
-    } finally {
+    setAiStep(1);
+    setTimeout(() => setAiStep(2), 1000);
+    setTimeout(() => setAiStep(3), 2000);
+    setTimeout(() => {
       setIsAiProcessing(false);
-    }
-  };
-
-  const handlePlanCalibrationPoint = async (event: React.MouseEvent<SVGSVGElement>) => {
-    if (!planReference || !isPlanCalibrating || isAiProcessing) return;
-    const meters = Number(planDistanceMeters);
-    if (!Number.isFinite(meters) || meters < 0.1 || meters > 1000) {
-      setPlanError('Informe uma distância real entre 0,1 m e 1.000 m.');
-      return;
-    }
-    const svg = event.currentTarget;
-    const transform = svg.getScreenCTM();
-    if (!transform) return;
-    const screenPoint = svg.createSVGPoint();
-    screenPoint.x = event.clientX;
-    screenPoint.y = event.clientY;
-    const point = screenPoint.matrixTransform(transform.inverse());
-    const current = { x: point.x, z: point.y };
-    setPlanError('');
-    if (!planCalibration) {
-      setPlanCalibration(current);
-      return;
-    }
-
-    const distance = Math.hypot(current.x - planCalibration.x, current.z - planCalibration.z);
-    const scale = meters / distance;
-    if (distance < 0.001 || Math.max(planReference.width, planReference.height) * scale > 2000) {
-      setPlanError('Marque dois pontos distintos que representem a distância informada.');
-      setPlanCalibration(null);
-      return;
-    }
-    const calibrated: OpenPlanReference = {
-      ...planReference,
-      calibrated: true,
-      width: planReference.width * scale,
-      height: planReference.height * scale,
-      x: planCalibration.x + (planReference.x - planCalibration.x) * scale,
-      z: planCalibration.z + (planReference.z - planCalibration.z) * scale,
-    };
-    setPlanReference(calibrated);
-    setPlanCalibration(null);
-    setIsPlanCalibrating(false);
-    setIsAiProcessing(true);
-    try {
-      const floor = { id: calibrated.floorId, nome: 'Térreo', cota: 0, altura: 3 };
-      const walls = await recognizeWalls(calibrated, floor);
-      if (!walls.length) {
-        throw new Error('Não identifiquei paredes com segurança. Tente uma planta nítida, com escala calibrada, ou use o traçado manual do modelador.');
-      }
-      const generated: BuildingElement[] = walls.map((wall, index) => ({
-        id: `${activeProject?.id || 'PRJ-NEW'}-PLANTA-${crypto.randomUUID()}`,
-        projectId: activeProject?.id,
-        name: `Parede ${String(index + 1).padStart(2, '0')} · ${planReference.file.name}`,
-        category: 'Alvenaria',
-        status: 'PLANEJADO',
-        progressPercent: 0,
-        assignedWeek: 1,
-        materialUsed: 'Material a definir',
-        lastUpdatedBy: USER_ROLES[currentRole].title,
-        lastUpdatedAt: 'Agora',
-        position: [wall.x, wall.base + wall.altura / 2, wall.z],
-        geometry3d: {
-          width: wall.largura,
-          height: wall.altura,
-          depth: wall.profundidade,
-          rotationY: (-wall.rotacao * Math.PI) / 180,
-        },
-      }));
-      if (onResetModel) onResetModel(generated, 'Planta 2D convertida em rascunho 3D');
-      else generated.forEach((element) => onAddElement({
-        projectId: element.projectId,
-        name: element.name,
-        category: element.category,
-        status: element.status,
-        progressPercent: element.progressPercent,
-        assignedWeek: element.assignedWeek,
-        materialUsed: element.materialUsed,
-        lastUpdatedBy: element.lastUpdatedBy,
-        position: element.position,
-        geometry3d: element.geometry3d,
-      }));
-      setSelectedWeek(8);
-      setViewMode('REAL');
       setShowAiModal(false);
-      onSendToast('success', 'Modelo 3D gerado', `${generated.length} paredes foram extraídas da planta e renderizadas em 3D. Confira as medidas antes de usar o modelo.`);
-    } catch (error) {
-      setPlanError(error instanceof Error ? error.message : 'Não foi possível converter a planta em 3D.');
-    } finally {
-      setIsAiProcessing(false);
-    }
+      onImportFloorPlan(selectedPreset);
+    }, 3000);
   };
 
   const handleCreateOccurrence = (e: React.FormEvent) => {
@@ -1485,70 +1261,51 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
             <div className={`flex justify-between items-center border-b pb-3 ${isDark ? 'border-[#27272a]' : 'border-zinc-200'}`}>
               <div className="flex items-center gap-2">
                 <Sparkles className="w-5 h-5 text-orange-500" />
-                <h3 className={`font-bold text-base ${textTitle}`}>Importar planta 2D e gerar 3D</h3>
+                <h3 className={`font-bold text-base ${textTitle}`}>Importar Planta 2D & Gerar Modelo 3D</h3>
               </div>
-              <button disabled={isAiProcessing} onClick={() => setShowAiModal(false)} className={`font-bold ${textMuted} hover:${textTitle} disabled:opacity-40`}>✕</button>
+              <button onClick={() => setShowAiModal(false)} className={`font-bold ${textMuted} hover:${textTitle}`}>✕</button>
             </div>
 
             {isAiProcessing ? (
               <div className="py-8 text-center space-y-4">
                 <div className="w-12 h-12 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mx-auto" />
-                <h4 className={`font-bold text-sm ${textTitle}`}>Analisando a planta e preparando a geometria 3D…</h4>
+                <h4 className={`font-bold text-sm ${textTitle}`}>
+                  {aiStep === 1 && '1/3 Analisando linhas e vetores da Planta 2D...'}
+                  {aiStep === 2 && '2/3 Mapeando paredes, portas e pilares com Visão Computacional...'}
+                  {aiStep === 3 && '3/3 Gerando geometria 3D BIM procedurar...'}
+                </h4>
               </div>
             ) : (
               <div className="space-y-4 text-xs">
                 <div>
-                  <label className={`block mb-1.5 font-semibold ${textMuted}`}>Arquivo de planta baixa (PDF, PNG, JPEG ou WebP; até 20 MB):</label>
-                  <input
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
-                    onChange={handlePlanFile}
-                    className={`w-full p-2 rounded-xl border ${isDark ? 'bg-[#121214] border-[#27272a]' : 'bg-zinc-50 border-zinc-300'}`}
-                  />
+                  <label className={`block mb-1.5 font-semibold ${textMuted}`}>Selecione um Projeto Preset de Planta 2D:</label>
+                  <select
+                    value={selectedPreset}
+                    onChange={(e) => setSelectedPreset(e.target.value)}
+                    className={`w-full p-2.5 rounded-xl border focus:outline-none font-semibold ${
+                      isDark ? 'bg-[#121214] text-white border-[#27272a]' : 'bg-zinc-50 text-zinc-900 border-zinc-300'
+                    }`}
+                  >
+                    <option value="Casa 3 Quartos (120m²)">Casa Residencial 3 Quartos com Suíte (120m²)</option>
+                    <option value="Sobrado Duplex (220m²)">Sobrado Duplex com Garagem (220m²)</option>
+                    <option value="Galpão Comercial (350m²)">Galpão Comercial / Estrutura Metálica (350m²)</option>
+                  </select>
                 </div>
-                {planReference && (
-                  <>
-                    <p className={textMuted}>Planta carregada: {planReference.file.name}{planReference.pages > 1 ? ' · primeira página do PDF' : ''}. Informe uma medida conhecida para calibrar a escala.</p>
-                    <div className="flex items-end gap-2">
-                      <label className="flex-1">
-                        Distância real entre os pontos (metros)
-                        <input
-                          type="number"
-                          min="0.1"
-                          max="1000"
-                          step="any"
-                          value={planDistanceMeters}
-                          onChange={(e) => setPlanDistanceMeters(e.target.value)}
-                          className={`mt-1 w-full p-2.5 rounded-xl border ${isDark ? 'bg-[#121214] border-[#27272a]' : 'bg-zinc-50 border-zinc-300'}`}
-                        />
-                      </label>
-                      <button
-                        disabled={!Number.isFinite(Number(planDistanceMeters)) || Number(planDistanceMeters) < 0.1 || Number(planDistanceMeters) > 1000}
-                        onClick={() => { setPlanCalibration(null); setIsPlanCalibrating(true); setPlanError(''); }}
-                        className="px-3 py-2.5 bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white rounded-xl font-bold"
-                      >
-                        Marcar escala
-                      </button>
-                    </div>
-                    <p className={planError ? 'text-rose-500 font-semibold' : textMuted} role={planError ? 'alert' : 'status'}>
-                      {planError || (isPlanCalibrating ? planCalibration ? 'Agora clique no segundo extremo da medida cotada.' : 'Clique no primeiro extremo da medida cotada.' : 'A conversão detecta paredes. Aberturas, portas, janelas e símbolos precisam de revisão manual.')}
-                    </p>
-                    <svg
-                      viewBox={`${planReference.x} ${planReference.z} ${planReference.width} ${planReference.height}`}
-                      onClick={handlePlanCalibrationPoint}
-                      className={`w-full max-h-[55vh] rounded-xl border ${isPlanCalibrating ? 'cursor-crosshair' : 'cursor-default'} ${isDark ? 'border-[#3f3f46]' : 'border-zinc-300'}`}
-                      style={{ background: 'white', touchAction: 'manipulation' }}
-                      role="img"
-                      aria-label="Planta 2D; clique nos pontos de calibração quando solicitado"
-                    >
-                      <image href={planReference.url} x={planReference.x} y={planReference.z} width={planReference.width} height={planReference.height} />
-                      {planCalibration && <circle cx={planCalibration.x} cy={planCalibration.z} r={Math.max(planReference.width, planReference.height) * 0.012} fill="#f97316" stroke="white" strokeWidth="0.02" />}
-                    </svg>
-                  </>
-                )}
-                <div className="pt-1 flex justify-end">
-                  <button onClick={() => setShowAiModal(false)} className={`px-4 py-2 rounded-xl font-bold ${isDark ? 'bg-[#27272a] hover:bg-[#3f3f46] text-zinc-300' : 'bg-zinc-200 hover:bg-zinc-300 text-zinc-800'}`}>
-                    Fechar
+
+                <div className="pt-2 flex justify-end gap-2">
+                  <button
+                    onClick={() => setShowAiModal(false)}
+                    className={`px-4 py-2 rounded-xl font-bold ${
+                      isDark ? 'bg-[#27272a] hover:bg-[#3f3f46] text-zinc-300' : 'bg-zinc-200 hover:bg-zinc-300 text-zinc-800'
+                    }`}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    onClick={startAiGeneration}
+                    className="px-4 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded-xl font-bold shadow-lg shadow-orange-600/30 flex items-center gap-1.5"
+                  >
+                    <Sparkles className="w-4 h-4" /> Processar & Gerar 3D
                   </button>
                 </div>
               </div>
@@ -1636,13 +1393,13 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
                         <span>Upload Arquivo IFC / BIM</span>
                       </div>
                       <p className={`text-[11px] leading-relaxed ${textMuted}`}>
-                        Leia a geometria real de um arquivo IFC STEP exportado do Revit, Archicad ou outro software BIM.
+                        Faça upload de arquivo <strong>.ifc, .obj, .gltf</strong> exportado do Revit, Archicad ou AutoCAD.
                       </p>
                     </div>
                     <label className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl text-xs transition text-center cursor-pointer shadow-md shadow-blue-600/20 block">
                       <input
                         type="file"
-                        accept=".ifc"
+                        accept=".ifc,.gltf,.obj,.dwg"
                         className="hidden"
                         onChange={handleUploadIfcFile}
                       />
@@ -1650,17 +1407,17 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
                     </label>
                   </div>
 
-                  {/* Importação real de uma planta 2D */}
+                  {/* Opção 3: Planta 2D via IA */}
                   <div className={`p-4 rounded-2xl border space-y-3 transition flex flex-col justify-between ${
                     isDark ? 'bg-[#121214] border-[#27272a] hover:border-amber-500/50' : 'bg-zinc-50 border-zinc-200 hover:border-amber-400'
                   }`}>
                     <div className="space-y-1.5">
                       <div className="flex items-center gap-2 text-amber-500 font-bold">
                         <FileUp className="w-4 h-4" />
-                        <span>Importar planta 2D e gerar 3D</span>
+                        <span>Gerar por IA (Planta 2D)</span>
                       </div>
                       <p className={`text-[11px] leading-relaxed ${textMuted}`}>
-                        Envie PDF ou imagem, calibre uma medida e gere paredes 3D a partir dos traços detectados.
+                        Converta plantas baixas em malhas 3D procedurais através de Visão Computacional.
                       </p>
                     </div>
                     <button
@@ -1670,7 +1427,7 @@ export const BimViewer3D: React.FC<BimViewer3DProps> = ({
                       }}
                       className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-xl text-xs transition shadow-md shadow-amber-600/20"
                     >
-                      Importar planta 2D
+                      Abrir Parser de Plantas
                     </button>
                   </div>
 

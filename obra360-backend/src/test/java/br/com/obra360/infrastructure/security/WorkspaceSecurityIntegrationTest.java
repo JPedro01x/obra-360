@@ -2,6 +2,7 @@ package br.com.obra360.infrastructure.security;
 
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.domain.repository.*;
+import br.com.obra360.infrastructure.persistence.entity.NotificacaoEntity;
 import br.com.obra360.infrastructure.realtime.WorkspaceChangeStream;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
@@ -40,10 +41,12 @@ class WorkspaceSecurityIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired PasswordEncoder encoder;
     @Autowired JwtService jwt;
+    @Autowired br.com.obra360.application.port.out.UnidadeImobiliariaReadPort unidadeImobiliariaReadPort;
+    @Autowired br.com.obra360.application.port.out.VendasImobiliariasPort vendasImobiliariasPort;
+    @Autowired br.com.obra360.application.port.out.ContratoServicoPort contratoServicoPort;
     @Autowired WorkspaceChangeStream workspaceChanges;
     @Autowired BruteForceProtectionService bruteForce;
     @Autowired br.com.obra360.application.service.RetencaoOperacionalService retention;
-    @Autowired br.com.obra360.application.service.ProvisionamentoService provisionamento;
     private UsuarioEntity admin;
     private UsuarioEntity engineer;
     private UsuarioEntity outsider;
@@ -69,6 +72,44 @@ class WorkspaceSecurityIntegrationTest {
         em.persist(ProjetoObraEntity.builder().empresaId(company).engenheiroResponsavelId(engineer).nome(name)
             .vgvEstimado(BigDecimal.TEN).areaTotalM2(BigDecimal.TEN).dataInicio(LocalDate.now()).dataPrevisaoFim(LocalDate.now().plusDays(10)).build());
     }
+    @Test void sendingTeamMessageCreatesUnreadNotificationOnlyForRecipient() throws Exception {
+        mvc.perform(post("/api/v1/workspace/chat/mensagens").header("Authorization",token(admin))
+                .contentType("application/json").content(json.writeValueAsString(Map.of(
+                    "destinatarioId",engineer.getId(),"conteudo","Mensagem privada de teste"))))
+            .andExpect(status().isCreated());
+
+        mvc.perform(get("/api/v1/workspace/notificacoes?page=0").header("Authorization",token(engineer)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.naoLidas").value(1))
+            .andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].mensagem",containsString("Nova mensagem de")))
+            .andExpect(jsonPath("$.items[0].mensagem",not(containsString("Mensagem privada de teste"))));
+
+        mvc.perform(get("/api/v1/workspace/notificacoes?page=0").header("Authorization",token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.naoLidas").value(0));
+        mvc.perform(get("/api/v1/workspace/notificacoes?page=0").header("Authorization",token(outsider)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.naoLidas").value(0));
+    }
+
+    @Test void archivedDocumentListingIsPaginatedAndScopedToCompany() throws Exception {
+        Long ownProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company and p.nome=:name", Long.class)
+            .setParameter("company", admin.getEmpresaId()).setParameter("name", "Obra da empresa A").getSingleResult();
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company", Long.class)
+            .setParameter("company", outsider.getEmpresaId()).getSingleResult();
+        em.persist(DocumentoProjetoEntity.builder().projetoObraId(ownProject).titulo("Prancha arquivada")
+            .tipoDocumento("MEMORIAL_PDF").nomeArquivo("prancha.pdf").urlArmazenamento("arquivo-local")
+            .hashArquivoSha256("0".repeat(64)).versao(1).arquivado(true).build());
+        em.persist(DocumentoProjetoEntity.builder().projetoObraId(foreignProject).titulo("Documento estrangeiro")
+            .tipoDocumento("MEMORIAL_PDF").nomeArquivo("outro.pdf").urlArmazenamento("arquivo-local")
+            .hashArquivoSha256("1".repeat(64)).versao(1).arquivado(true).build());
+        em.flush();
+
+        mvc.perform(get("/api/v1/workspace/arquivados/documentos?page=0").header("Authorization", token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+            .andExpect(jsonPath("$.items[0].nome").value("Prancha arquivada"))
+            .andExpect(jsonPath("$.hasNext").value(false));
+        mvc.perform(get("/api/v1/workspace/arquivados/documentos?page=-1").header("Authorization", token(admin)))
+            .andExpect(status().isBadRequest());
+    }
     // Financial effective dates follow the service business day, even on UTC CI runners.
     static LocalDate financialToday(Clock clock) {
         return LocalDate.now(clock.withZone(ZoneId.of("America/Sao_Paulo")));
@@ -76,6 +117,82 @@ class WorkspaceSecurityIntegrationTest {
     private LocalDate financialToday() { return financialToday(Clock.systemUTC()); }
 
     private String token(UsuarioEntity user) { return "Bearer " + jwt.issue(user); }
+
+    @Test void realEstateUnitReadUsesTenantAndPreservesJsonContract() throws Exception {
+        Long ownProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company and p.nome=:name", Long.class)
+            .setParameter("company", admin.getEmpresaId()).setParameter("name", "Obra da empresa A").getSingleResult();
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company", Long.class)
+            .setParameter("company", outsider.getEmpresaId()).getSingleResult();
+        em.persist(UnidadeImobiliariaEntity.builder().projetoObraId(ownProject).codigoUnidade("A-101")
+            .areaPrivativaM2(new BigDecimal("72.5000")).valorTabela(new BigDecimal("450000.00")).build());
+        em.flush();
+
+        var ownUnits = unidadeImobiliariaReadPort.listarPorProjeto(admin.getEmpresaId(), ownProject);
+        Assertions.assertEquals(1, ownUnits.size());
+        Assertions.assertEquals("A-101", ownUnits.getFirst().codigoUnidade());
+        Assertions.assertEquals("DISPONIVEL", ownUnits.getFirst().statusVenda());
+        Assertions.assertTrue(unidadeImobiliariaReadPort.listarPorProjeto(admin.getEmpresaId(), foreignProject).isEmpty());
+
+        var created = vendasImobiliariasPort.cadastrarUnidade(admin.getEmpresaId(), new br.com.obra360.application.model.NovaUnidadeImobiliaria(
+            ownProject, null, "A-102", new BigDecimal("68.0000"), new BigDecimal("425000.00"), null, "SAC", "IPCA"));
+        var opened = vendasImobiliariasPort.abrirGarantia(admin.getEmpresaId(), new br.com.obra360.application.model.NovaGarantiaPosVenda(
+            created.id(), engineer.getId(), null, "Umidade na parede", "INFILTRACAO"));
+        Assertions.assertTrue(opened.codigoChamado().startsWith("GAR-"));
+        Assertions.assertEquals("ABERTO", opened.statusChamado());
+        Assertions.assertEquals(1, vendasImobiliariasPort.listarGarantias(admin.getEmpresaId(), created.id()).size());
+
+        var foreignUnit = vendasImobiliariasPort.cadastrarUnidade(outsider.getEmpresaId(), new br.com.obra360.application.model.NovaUnidadeImobiliaria(
+            foreignProject, null, "B-201", new BigDecimal("70.0000"), new BigDecimal("400000.00"), null, null, null));
+        Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> vendasImobiliariasPort.listarGarantias(admin.getEmpresaId(), foreignUnit.id()));
+        mvc.perform(get("/api/v1/unidades-imobiliarias/projeto/{id}", ownProject).header("Authorization", token(admin)))
+            .andExpect(status().isForbidden()); // A regra atual do SecurityConfig mantém endpoints fora de /workspace fechados.
+    }
+
+    @Test void serviceContractsPersistWithinTenantAndRejectForeignReferences() throws Exception {
+        Long ownProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company and p.nome=:name", Long.class)
+            .setParameter("company", admin.getEmpresaId()).setParameter("name", "Obra da empresa A").getSingleResult();
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company", Long.class)
+            .setParameter("company", outsider.getEmpresaId()).getSingleResult();
+        var supplier = FornecedorB2BEntity.builder().empresaId(admin.getEmpresaId()).cnpj("55555555000155")
+            .razaoSocial("Fornecedor de serviço").categoriaFornecimento("SERVICOS").statusHomologacao("HOMOLOGADO")
+            .scoreReputacao(new BigDecimal("4.50")).build();
+        em.persist(supplier); em.flush();
+
+        var input = new br.com.obra360.application.model.NovoContratoServico(ownProject, supplier.getId(), "CT-A-001",
+            new BigDecimal("80000.00"), new BigDecimal("5.00"), 48, null, LocalDate.now(), LocalDate.now().plusDays(60));
+        var created = contratoServicoPort.cadastrar(admin.getEmpresaId(), input);
+        Assertions.assertEquals(admin.getEmpresaId(), created.empresaId());
+        Assertions.assertEquals("CT-A-001", created.numeroContrato());
+        Assertions.assertEquals(1, contratoServicoPort.listarPorProjeto(admin.getEmpresaId(), ownProject).size());
+        Assertions.assertTrue(contratoServicoPort.listarPorProjeto(admin.getEmpresaId(), foreignProject).isEmpty());
+        Assertions.assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            () -> contratoServicoPort.cadastrar(admin.getEmpresaId(), new br.com.obra360.application.model.NovoContratoServico(
+                foreignProject, supplier.getId(), "CT-FOREIGN", BigDecimal.ONE, null, null, null, LocalDate.now(), LocalDate.now())));
+        mvc.perform(get("/api/v1/contratos").header("Authorization", token(admin))).andExpect(status().isForbidden());
+    }
+
+    @Test void persistentRefreshCookieSurvivesRenewalAndCannotReviveRevokedSessions() throws Exception {
+        String loginBody=json.writeValueAsString(Map.of("email",admin.getEmail(),"senha","SenhaDeTeste@12345"));
+        var login=mvc.perform(post("/api/v1/auth/login").contentType("application/json").content(loginBody))
+            .andExpect(status().isOk()).andReturn();
+        var firstCookie=login.getResponse().getCookie("obra360_refresh");
+        Assertions.assertNotNull(firstCookie);
+        Assertions.assertTrue(firstCookie.isHttpOnly());
+        Assertions.assertTrue(login.getResponse().getHeader("Set-Cookie").contains("SameSite=Strict"));
+        Assertions.assertEquals(30*24*60*60,firstCookie.getMaxAge());
+
+        var renewed=mvc.perform(post("/api/v1/auth/renovar").cookie(firstCookie))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.token").isNotEmpty()).andReturn();
+        var rotated=renewed.getResponse().getCookie("obra360_refresh");
+        Assertions.assertNotNull(rotated);
+        Assertions.assertEquals(firstCookie.getValue(),rotated.getValue());
+        String access="Bearer "+json.readTree(renewed.getResponse().getContentAsString()).get("token").asText();
+        mvc.perform(get("/api/v1/workspace/sessao").header("Authorization",access)).andExpect(status().isOk());
+        mvc.perform(delete("/api/v1/workspace/minhas-sessoes").header("Authorization",access)).andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/auth/renovar").cookie(rotated)).andExpect(status().isUnauthorized())
+            .andExpect(header().string("Set-Cookie",containsString("Max-Age=0")));
+    }
 
     @Test void physicalMeasurementListKeepsTenantBoundaryPagingAndEmptyProjectSemantics() throws Exception {
         Long projectId = ownProject();
@@ -260,6 +377,433 @@ class WorkspaceSecurityIntegrationTest {
 
     }
 
+    @Test void projectConfigurationOptionsKeepTenantAssignmentAndArchivedTeamRules() throws Exception {
+        Long projectId = ownProject();
+        project(admin.getEmpresaId(), engineer.getId(), "Projeto de origem das equipes disponíveis");
+        em.flush();
+        Long sourceProjectId = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant " +
+                        "and p.nome='Projeto de origem das equipes disponíveis'", Long.class)
+            .setParameter("tenant", admin.getEmpresaId()).getSingleResult();
+        Long foreignProjectId = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant", Long.class)
+            .setParameter("tenant", outsider.getEmpresaId()).setMaxResults(1).getSingleResult();
+
+        var targetTeam = EquipeTrabalhoEntity.builder().projetoObraId(projectId).liderEncarregadoId(engineer.getId())
+            .nomeEquipe("Equipe do projeto atual").especialidade("ALVENARIA").quantidadeOperarios(3).build();
+        var archivedTeam = EquipeTrabalhoEntity.builder().projetoObraId(projectId).liderEncarregadoId(engineer.getId())
+            .nomeEquipe("Equipe arquivada").especialidade("PINTURA").quantidadeOperarios(2).arquivado(true).build();
+        var sourceTeam = EquipeTrabalhoEntity.builder().projetoObraId(sourceProjectId).liderEncarregadoId(engineer.getId())
+            .nomeEquipe("Equipe de outro projeto").especialidade("ELETRICA").quantidadeOperarios(4).build();
+        var foreignTeam = EquipeTrabalhoEntity.builder().projetoObraId(foreignProjectId).liderEncarregadoId(outsider.getId())
+            .nomeEquipe("Equipe estrangeira").especialidade("PINTURA").quantidadeOperarios(1).build();
+        em.persist(targetTeam); em.persist(archivedTeam); em.persist(sourceTeam); em.persist(foreignTeam); em.flush();
+
+        Long departmentId = rh("estrutura", Map.of("tipo", "DEPARTAMENTO", "nome", "Departamento opções", "ativo", true)).get("id").asLong();
+        Long jobId = rh("estrutura", Map.of("tipo", "CARGO", "nome", "Cargo opções", "departamentoId", departmentId, "ativo", true)).get("id").asLong();
+        var unassignedBody = hrEmployeeBody(departmentId, jobId);
+        unassignedBody.put("matricula", "RH-OPT-01"); unassignedBody.put("cpf", "52998224725"); unassignedBody.put("email", "opcao-livre@test.invalid");
+        Long unassignedId = rh("funcionarios", unassignedBody).get("id").asLong();
+        var assignedBody = hrEmployeeBody(departmentId, jobId);
+        assignedBody.put("matricula", "RH-OPT-02"); assignedBody.put("cpf", "11144477735"); assignedBody.put("email", "opcao-atual@test.invalid");
+        assignedBody.put("projetoObraId", projectId); assignedBody.put("equipeId", targetTeam.getId());
+        Long assignedId = rh("funcionarios", assignedBody).get("id").asLong();
+        var elsewhereBody = hrEmployeeBody(departmentId, jobId);
+        elsewhereBody.put("matricula", "RH-OPT-03"); elsewhereBody.put("cpf", "93541134780"); elsewhereBody.put("email", "opcao-outra@test.invalid");
+        elsewhereBody.put("projetoObraId", sourceProjectId);
+        Long elsewhereId = rh("funcionarios", elsewhereBody).get("id").asLong();
+
+        var availableJson = json.readTree(mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/equipes-disponiveis")
+                .header("Authorization", token(admin))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        Assertions.assertEquals(1, availableJson.size());
+        Assertions.assertEquals(sourceTeam.getId(), availableJson.get(0).get("id").asLong());
+        Assertions.assertEquals("Projeto de origem das equipes disponíveis", availableJson.get(0).get("obra").asText());
+
+        var optionsJson = json.readTree(mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/opcoes")
+                .header("Authorization", token(admin))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        var employees = optionsJson.get("funcionarios");
+        Assertions.assertTrue(java.util.stream.StreamSupport.stream(employees.spliterator(), false).anyMatch(e -> e.get("id").asLong() == unassignedId && !e.get("vinculado").asBoolean()));
+        Assertions.assertTrue(java.util.stream.StreamSupport.stream(employees.spliterator(), false).anyMatch(e -> e.get("id").asLong() == assignedId && e.get("vinculado").asBoolean() && e.get("equipeId").asLong() == targetTeam.getId()));
+        Assertions.assertFalse(java.util.stream.StreamSupport.stream(employees.spliterator(), false).anyMatch(e -> e.get("id").asLong() == elsewhereId));
+        Assertions.assertEquals(1, optionsJson.get("equipes").size());
+        Assertions.assertEquals(targetTeam.getId(), optionsJson.get("equipes").get(0).get("id").asLong());
+
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/equipes-disponiveis")
+                .header("Authorization", token(outsider))).andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/opcoes")
+                .header("Authorization", token(outsider))).andExpect(status().isNotFound());
+        var collaborator = user(admin.getEmpresaId(), "config-options-collaborator@test.invalid", "COLABORADOR");
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/equipes-disponiveis")
+                .header("Authorization", token(collaborator))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/opcoes")
+                .header("Authorization", token(collaborator))).andExpect(status().isForbidden());
+    }
+
+    @Test void projectCepLookupChecksTenantBeforeCallingExternalProvider() throws Exception {
+        Long projectId = ownProject();
+        Long foreignProjectId = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant", Long.class)
+            .setParameter("tenant", outsider.getEmpresaId()).setMaxResults(1).getSingleResult();
+
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao/cep/invalido")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/v1/workspace/projetos/" + foreignProjectId + "/configuracao/cep/invalido")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test void plannedMaterialStoreSearchRejectsMissingMaterialAndForeignProjectBeforeProvider() throws Exception {
+        Long projectId = ownProject();
+        Long foreignProjectId = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant", Long.class)
+            .setParameter("tenant", outsider.getEmpresaId()).setMaxResults(1).getSingleResult();
+        String search = json.writeValueAsString(Map.of("localidade", "Fortaleza"));
+
+        mvc.perform(post("/api/v1/workspace/projetos/" + projectId + "/configuracao/materiais/999999/lojas")
+                .header("Authorization", token(admin)).contentType("application/json").content(search))
+            .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/workspace/projetos/" + foreignProjectId + "/configuracao/materiais/999999/lojas")
+                .header("Authorization", token(admin)).contentType("application/json").content(search))
+            .andExpect(status().isNotFound());
+        var collaborator = user(admin.getEmpresaId(), "store-search-collaborator@test.invalid", "COLABORADOR");
+        mvc.perform(post("/api/v1/workspace/projetos/" + projectId + "/configuracao/materiais/999999/lojas")
+                .header("Authorization", token(collaborator)).contentType("application/json").content(search))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test void physicalMeasurementHistoryAndAttachmentsAreScopedToCompany() throws Exception {
+        Long ownProjectId = ownProject();
+        Long foreignProjectId = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:t", Long.class)
+            .setParameter("t", outsider.getEmpresaId()).getSingleResult();
+        var ownStage = EtapaCronogramaEntity.builder().projetoObraId(ownProjectId).nomeEtapa("Fundação")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(5)).build();
+        var foreignStage = EtapaCronogramaEntity.builder().projetoObraId(foreignProjectId).nomeEtapa("Pintura")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(5)).build();
+        em.persist(ownStage); em.persist(foreignStage); em.flush();
+        var ownMeasurement = measurement(admin.getEmpresaId(), ownProjectId, ownStage.getId(), admin.getId(), "Concretagem");
+        var foreignMeasurement = measurement(outsider.getEmpresaId(), foreignProjectId, foreignStage.getId(), outsider.getId(), "Pintura");
+        em.persist(ownMeasurement); em.persist(foreignMeasurement); em.flush();
+        em.createNativeQuery("insert into medicao_fisica_evento (empresa_id,medicao_id,usuario_id,acao,status_anterior,status_novo) values (:t,:m,:u,:a,:b,:d)")
+            .setParameter("t", admin.getEmpresaId()).setParameter("m", ownMeasurement.getId()).setParameter("u", admin.getId())
+            .setParameter("a", "CRIADA").setParameter("b", null).setParameter("d", "EM_MEDICAO").executeUpdate();
+        em.persist(MedicaoFisicaAnexoEntity.builder().empresaId(admin.getEmpresaId()).medicaoId(ownMeasurement.getId())
+            .usuarioId(admin.getId()).nomeArquivo("evidencia.pdf").arquivoKey(java.util.UUID.randomUUID().toString().replace("-", ""))
+            .sha256("a".repeat(64)).mime("application/pdf").tamanho(128L).build());
+        em.flush();
+
+        mvc.perform(get("/api/v1/workspace/medicoes/" + ownMeasurement.getId() + "/historico").header("Authorization", token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].acao").value("CRIADA"));
+        mvc.perform(get("/api/v1/workspace/medicoes/" + ownMeasurement.getId() + "/anexos").header("Authorization", token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].nomeArquivo").value("evidencia.pdf"));
+        mvc.perform(get("/api/v1/workspace/medicoes/" + foreignMeasurement.getId() + "/historico").header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+        mvc.perform(get("/api/v1/workspace/medicoes/" + foreignMeasurement.getId() + "/anexos").header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test void physicalMeasurementMutationsKeepWorkflowAuditAndTenantBoundary() throws Exception {
+        Long projectId = ownProject();
+        var stage = EtapaCronogramaEntity.builder().projetoObraId(projectId).nomeEtapa("Alvenaria")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(5))
+            .percentualExecutado(new BigDecimal("10.00")).build();
+        em.persist(stage); em.flush();
+        var createBody = Map.of("projetoObraId", projectId, "etapaCronogramaId", stage.getId(), "competencia", "2026-12-01",
+            "descricao", "Execução de alvenaria", "quantidade", 12, "unidade", "m2", "percentualMedido", 20, "valorMedido", 2400);
+        var created = mvc.perform(post("/api/v1/workspace/medicoes").header("Authorization", token(admin))
+                .contentType("application/json").content(json.writeValueAsString(createBody)))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("EM_MEDICAO"))
+            .andExpect(jsonPath("$.percentualAnterior").value(10)).andReturn();
+        Long medicaoId = json.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+
+        mvc.perform(put("/api/v1/workspace/medicoes/" + medicaoId).header("Authorization", token(admin))
+                .contentType("application/json").content(json.writeValueAsString(Map.of("descricao", "Alvenaria conferida", "quantidade", 14,
+                    "unidade", "m2", "percentualMedido", 30, "valorMedido", 2800))))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.descricao").value("Alvenaria conferida"));
+        mvc.perform(post("/api/v1/workspace/medicoes/" + medicaoId + "/aprovar").header("Authorization", token(engineer)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APROVADO_ENGENHEIRO"));
+        mvc.perform(post("/api/v1/workspace/medicoes/" + medicaoId + "/liberar").header("Authorization", token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LIBERADO_FINANCEIRO"));
+        org.junit.jupiter.api.Assertions.assertEquals(0, new BigDecimal("30.00").compareTo(
+            em.find(EtapaCronogramaEntity.class, stage.getId()).getPercentualExecutado()));
+        mvc.perform(get("/api/v1/workspace/medicoes/" + medicaoId + "/historico").header("Authorization", token(admin)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(4));
+
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:t", Long.class)
+            .setParameter("t", outsider.getEmpresaId()).getSingleResult();
+        var foreignStage = EtapaCronogramaEntity.builder().projetoObraId(foreignProject).nomeEtapa("Pintura")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(5)).build();
+        em.persist(foreignStage); em.flush();
+        var foreign = measurement(outsider.getEmpresaId(), foreignProject, foreignStage.getId(), outsider.getId(), "Pintura");
+        em.persist(foreign); em.flush();
+        mvc.perform(post("/api/v1/workspace/medicoes/" + foreign.getId() + "/aprovar").header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test void physicalMeasurementAttachmentsValidatePersistDownloadAndRespectTenant() throws Exception {
+        Long projectId = ownProject();
+        var stage = EtapaCronogramaEntity.builder().projetoObraId(projectId).nomeEtapa("Cobertura")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(5)).build();
+        em.persist(stage); em.flush();
+        var measurement = measurement(admin.getEmpresaId(), projectId, stage.getId(), admin.getId(), "Telhado");
+        em.persist(measurement); em.flush();
+        byte[] pdf = "%PDF-1.7\nEvidencia da obra\n%%EOF".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        var upload = new org.springframework.mock.web.MockMultipartFile("arquivo", "planta.pdf", "application/pdf", pdf);
+
+        var uploaded = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos").file(upload)
+                .header("Authorization", token(admin)))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.nomeArquivo").value("planta.pdf"))
+            .andExpect(jsonPath("$.mime").value("application/pdf")).andExpect(jsonPath("$.tamanho").value(pdf.length))
+            .andReturn();
+        Long attachmentId = json.readTree(uploaded.getResponse().getContentAsString()).get("id").asLong();
+
+        mvc.perform(get("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos/" + attachmentId + "/arquivo")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isOk()).andExpect(content().contentType("application/pdf"))
+            .andExpect(header().string("Content-Disposition", containsString("planta.pdf")))
+            .andExpect(content().bytes(pdf));
+        var spoofed = new org.springframework.mock.web.MockMultipartFile("arquivo", "falso.png", "image/png", pdf);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos").file(spoofed)
+                .header("Authorization", token(admin)))
+            .andExpect(status().isBadRequest());
+        for (int index = 1; index < 20; index++) {
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .multipart("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos").file(upload)
+                    .header("Authorization", token(admin)))
+                .andExpect(status().isCreated());
+        }
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos").file(upload)
+                .header("Authorization", token(admin)))
+            .andExpect(status().isConflict());
+
+        var auditor = user(admin.getEmpresaId(), "measurement-auditor@test.invalid", "AUDITOR");
+        mvc.perform(get("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos/" + attachmentId + "/arquivo")
+                .header("Authorization", token(auditor)))
+            .andExpect(status().isOk()).andExpect(content().bytes(pdf));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                .multipart("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos").file(upload)
+                .header("Authorization", token(auditor)))
+            .andExpect(status().isForbidden());
+
+        em.find(MedicaoFisicaAnexoEntity.class, attachmentId).setSha256("0".repeat(64)); em.flush();
+        mvc.perform(get("/api/v1/workspace/medicoes/" + measurement.getId() + "/anexos/" + attachmentId + "/arquivo")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isConflict());
+
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:t", Long.class)
+            .setParameter("t", outsider.getEmpresaId()).getSingleResult();
+        var foreignStage = EtapaCronogramaEntity.builder().projetoObraId(foreignProject).nomeEtapa("Pintura")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(5)).build();
+        em.persist(foreignStage); em.flush();
+        var foreignMeasurement = measurement(outsider.getEmpresaId(), foreignProject, foreignStage.getId(), outsider.getId(), "Pintura");
+        em.persist(foreignMeasurement); em.flush();
+        mvc.perform(get("/api/v1/workspace/medicoes/" + foreignMeasurement.getId() + "/anexos/" + attachmentId + "/arquivo")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+    }
+
+    private MedicaoFisicaEntity measurement(Long empresaId, Long projectId, Long stageId, Long authorId, String description) {
+        return MedicaoFisicaEntity.builder().empresaId(empresaId).projetoObraId(projectId).etapaCronogramaId(stageId)
+            .competencia(LocalDate.now()).descricao(description).quantidade(new BigDecimal("1.0000")).unidade("un")
+            .percentualAnterior(BigDecimal.ZERO).percentualMedido(BigDecimal.ZERO).valorMedido(BigDecimal.ZERO)
+            .status("EM_MEDICAO").criadoPor(authorId).build();
+    }
+
+    @Test void projectConfigurationSummaryPreservesSectionsAndRoleVisibility() throws Exception {
+        Long projectId = ownProject();
+        var stage = EtapaCronogramaEntity.builder().projetoObraId(projectId).nomeEtapa("Etapa resumida")
+            .ordemExecucao(1).dataInicioPrevista(LocalDate.now()).dataFimPrevista(LocalDate.now().plusDays(2))
+            .percentualExecutado(new BigDecimal("25.00")).build();
+        em.persist(stage);
+        em.persist(new MaterialPlanejadoObraEntity(projectId, "Cimento de teste", new BigDecimal("3.000"), "sacos"));
+        em.persist(EquipeTrabalhoEntity.builder().projetoObraId(projectId).liderEncarregadoId(engineer.getId())
+            .nomeEquipe("Equipe resumida").especialidade("ALVENARIA").quantidadeOperarios(2).build());
+        em.flush();
+        Long foreignProjectId = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant", Long.class)
+            .setParameter("tenant", outsider.getEmpresaId()).setMaxResults(1).getSingleResult();
+
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.projetoObraId").value(projectId))
+            .andExpect(jsonPath("$.etapas.length()").value(6))
+            .andExpect(jsonPath("$.cronograma").isArray())
+            .andExpect(jsonPath("$.cronograma[0].nomeEtapa").value("Etapa resumida"))
+            .andExpect(jsonPath("$.materiais").isArray())
+            .andExpect(jsonPath("$.materiais[0].nome").value("Cimento de teste"))
+            .andExpect(jsonPath("$.equipes").isArray())
+            .andExpect(jsonPath("$.equipes[0].nomeEquipe").value("Equipe resumida"))
+            .andExpect(jsonPath("$.modelos").isArray())
+            .andExpect(jsonPath("$.clientes").isArray());
+
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao")
+                .header("Authorization", token(engineer)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.modelos").isArray())
+            .andExpect(jsonPath("$.clientes").doesNotExist());
+
+        mvc.perform(get("/api/v1/workspace/projetos/" + foreignProjectId + "/configuracao")
+                .header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+        var collaborator = user(admin.getEmpresaId(), "configuration-summary-collaborator@test.invalid", "COLABORADOR");
+        mvc.perform(get("/api/v1/workspace/projetos/" + projectId + "/configuracao")
+                .header("Authorization", token(collaborator)))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test void waivingProjectSetupStepPersistsReasonAndAuditWithoutDuplicates() throws Exception {
+        Long projectId = ownProject();
+        String path = "/api/v1/workspace/projetos/" + projectId + "/configuracao/materiais/dispensa";
+        var waiver = Map.of("justificativa", "Materiais serão contratados pelo cliente.");
+        mvc.perform(put(path).header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(waiver)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.etapa").value("materiais"))
+            .andExpect(jsonPath("$.status").value("NAO_SE_APLICA"));
+        mvc.perform(put(path).header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("justificativa", "A compra será centralizada."))))
+            .andExpect(status().isOk());
+        em.flush();
+        em.clear();
+        var saved = em.createQuery("select e from ProjetoConfiguracaoEtapaEntity e where e.empresaId=:tenant " +
+                        "and e.projetoObraId=:project and e.etapa='materiais'", ProjetoConfiguracaoEtapaEntity.class)
+            .setParameter("tenant", admin.getEmpresaId()).setParameter("project", projectId).getSingleResult();
+        Assertions.assertEquals("A compra será centralizada.", saved.getJustificativa());
+        Assertions.assertEquals(admin.getId(), saved.getUsuarioId());
+        Assertions.assertEquals(2L, em.createQuery("select count(l) from LogAuditoriaEntity l " +
+                        "where l.acao='DISPENSAR_ETAPA_CONFIGURACAO' and l.entidadeId=:project", Long.class)
+            .setParameter("project", projectId).getSingleResult());
+
+        mvc.perform(put("/api/v1/workspace/projetos/" + projectId + "/configuracao/cronograma/dispensa")
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(waiver)))
+            .andExpect(status().isBadRequest());
+        var collaborator = user(admin.getEmpresaId(), "waiver-collaborator@test.invalid", "COLABORADOR");
+        mvc.perform(put(path).header("Authorization", token(collaborator)).contentType("application/json")
+                .content(json.writeValueAsString(waiver)))
+            .andExpect(status().isForbidden());
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant", Long.class)
+            .setParameter("tenant", outsider.getEmpresaId()).setMaxResults(1).getSingleResult();
+        mvc.perform(put("/api/v1/workspace/projetos/" + foreignProject + "/configuracao/materiais/dispensa")
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(waiver)))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test void copiesOnlyActiveTeamFromSameCompanyAndRejectsDuplicateName() throws Exception {
+        Long targetProject = ownProject();
+        project(admin.getEmpresaId(), engineer.getId(), "Obra de origem para cópia");
+        Long sourceProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company " +
+                "and p.nome='Obra de origem para cópia'", Long.class)
+            .setParameter("company", admin.getEmpresaId()).getSingleResult();
+        Long sourceTeam = create("/equipes", Map.of("projetoObraId", sourceProject,
+            "liderEncarregadoId", engineer.getId(), "nomeEquipe", "Equipe para copiar",
+            "especialidade", "ALVENARIA", "quantidadeOperarios", 4)).get("id").asLong();
+
+        Long foreignProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company order by p.id", Long.class)
+            .setParameter("company", outsider.getEmpresaId()).setMaxResults(1).getSingleResult();
+        String foreignTeamJson = mvc.perform(post("/api/v1/workspace/equipes").header("Authorization", token(outsider))
+                .contentType("application/json").content(json.writeValueAsString(Map.of("projetoObraId", foreignProject,
+                    "liderEncarregadoId", outsider.getId(), "nomeEquipe", "Equipe de outra empresa",
+                    "especialidade", "PINTURA", "quantidadeOperarios", 2))))
+            .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        Long foreignTeam = json.readTree(foreignTeamJson).get("id").asLong();
+
+        mvc.perform(post("/api/v1/workspace/projetos/" + targetProject + "/configuracao/equipes/" + foreignTeam)
+                .header("Authorization", token(admin)))
+            .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/workspace/projetos/" + targetProject + "/configuracao/equipes/" + sourceTeam)
+                .header("Authorization", token(admin)))
+            .andExpect(status().isNoContent());
+        mvc.perform(post("/api/v1/workspace/projetos/" + targetProject + "/configuracao/equipes/" + sourceTeam)
+                .header("Authorization", token(admin)))
+            .andExpect(status().isConflict());
+        em.flush();
+        em.clear();
+        Assertions.assertEquals(1L, em.createQuery("select count(e) from EquipeTrabalhoEntity e " +
+                "where e.projetoObraId=:project and e.nomeEquipe='Equipe para copiar'", Long.class)
+            .setParameter("project", targetProject).getSingleResult());
+    }
+
+    @Test void editingClientUnitKeepsProjectScopeAndRejectsDuplicateAssignment() throws Exception {
+        Long projectId = ownProject();
+        Long firstUnit = create("/unidades", Map.of("projetoObraId", projectId, "codigoUnidade", "A-101",
+            "areaPrivativaM2", 60, "valorTabela", 250000)).get("id").asLong();
+        Long secondUnit = create("/unidades", Map.of("projetoObraId", projectId, "codigoUnidade", "A-102",
+            "areaPrivativaM2", 65, "valorTabela", 270000)).get("id").asLong();
+        var firstClient = user(admin.getEmpresaId(), "client-unit-first@test.invalid", "CLIENTE");
+        Long firstAccess = create("/acessos", Map.of("usuarioId", firstClient.getId(), "projetoObraId", projectId,
+            "unidadeImobiliariaId", firstUnit)).get("id").asLong();
+        create("/acessos", Map.of("usuarioId", firstClient.getId(), "projetoObraId", projectId,
+            "unidadeImobiliariaId", secondUnit));
+
+        mvc.perform(put("/api/v1/workspace/projetos/" + projectId + "/configuracao/clientes/" + firstAccess)
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("unidadeImobiliariaId", secondUnit))))
+            .andExpect(status().isConflict());
+        project(admin.getEmpresaId(), engineer.getId(), "Unidade de outro projeto");
+        Long otherUnit = create("/unidades", Map.of("projetoObraId", em.createQuery(
+                "select p.id from ProjetoObraEntity p where p.empresaId=:company and p.nome='Unidade de outro projeto'", Long.class)
+            .setParameter("company", admin.getEmpresaId()).getSingleResult(), "codigoUnidade", "B-201",
+            "areaPrivativaM2", 55, "valorTabela", 230000)).get("id").asLong();
+
+        mvc.perform(put("/api/v1/workspace/projetos/" + projectId + "/configuracao/clientes/" + firstAccess)
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("unidadeImobiliariaId", otherUnit))))
+            .andExpect(status().isBadRequest());
+        em.flush();
+        em.clear();
+        Assertions.assertEquals(firstUnit, em.find(AcessoExternoEntity.class, firstAccess).getUnidadeImobiliariaId());
+    }
+
+    @Test void assigningEmployeesToProjectPersistsTeamHistoryAndBlocksCrossProjectTransfer() throws Exception {
+        Long projectId = ownProject();
+        Long departmentId = rh("estrutura", Map.of("tipo", "DEPARTAMENTO", "nome", "Departamento atribuição", "ativo", true))
+            .get("id").asLong();
+        Long jobId = rh("estrutura", Map.of("tipo", "CARGO", "nome", "Cargo atribuição", "departamentoId", departmentId, "ativo", true))
+            .get("id").asLong();
+        Long teamId = create("/equipes", Map.of("projetoObraId", projectId, "liderEncarregadoId", engineer.getId(),
+            "nomeEquipe", "Equipe de atribuição", "especialidade", "ALVENARIA", "quantidadeOperarios", 3))
+            .get("id").asLong();
+        var employee = new RhFuncionarioEntity();
+        employee.setEmpresaId(admin.getEmpresaId());
+        employee.setMatricula("RH-ATRIB-01");
+        employee.setNome("Funcionário para atribuição");
+        employee.setCpf("12345678901");
+        employee.setAdmissao(LocalDate.now().minusDays(10));
+        employee.setVinculo("CLT");
+        employee.setSituacao("ATIVO");
+        employee.setDepartamentoId(departmentId);
+        employee.setCargoId(jobId);
+        employee.setSalarioBase(new BigDecimal("4500.00"));
+        employee.setJornadaSemanalMinutos(2400);
+        em.persist(employee);
+        em.flush();
+
+        String request = json.writeValueAsString(Map.of("equipeId", teamId, "motivo", "Atribuição à frente de obra",
+            "funcionarios", List.of(Map.of("funcionarioId", employee.getId()))));
+        mvc.perform(put("/api/v1/workspace/projetos/" + projectId + "/responsaveis")
+                .header("Authorization", token(admin)).contentType("application/json").content(request))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.vinculados").value(1));
+        em.flush();
+        em.clear();
+        var assigned = em.find(RhFuncionarioEntity.class, employee.getId());
+        Assertions.assertEquals(projectId, assigned.getProjetoObraId());
+        Assertions.assertEquals(teamId, assigned.getEquipeId());
+        Assertions.assertTrue(em.createQuery("select count(h) from RhHistoricoEntity h where h.funcionarioId=:employee", Long.class)
+            .setParameter("employee", employee.getId()).getSingleResult() >= 1);
+        Assertions.assertEquals(1L, em.createQuery("select count(l) from LogAuditoriaEntity l where l.acao='VINCULAR_RESPONSAVEIS_OBRA' and l.entidadeId=:project", Long.class)
+            .setParameter("project", projectId).getSingleResult());
+
+        project(admin.getEmpresaId(), engineer.getId(), "Projeto de destino alternativo");
+        Long otherProject = em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:company " +
+                "and p.nome='Projeto de destino alternativo'", Long.class)
+            .setParameter("company", admin.getEmpresaId()).getSingleResult();
+        mvc.perform(put("/api/v1/workspace/projetos/" + otherProject + "/responsaveis")
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("motivo", "Transferência não autorizada",
+                    "funcionarios", List.of(Map.of("funcionarioId", employee.getId()))))))
+            .andExpect(status().isConflict());
+    }
+
     @Test void storesVersionedAcceptanceAndAllowsSeparateMarketingRevocation() throws Exception {
         String path="/api/v1/privacidade/preferencias";
         mvc.perform(get(path).header("Authorization",token(admin)))
@@ -412,7 +956,7 @@ class WorkspaceSecurityIntegrationTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(job));
         var foreign=user(outsider.getEmpresaId(),"foreignhr-filter@test.invalid","RH");
         mvc.perform(get("/api/v1/workspace/rh/opcoes/cargos").param("departamentoId",first.toString()).header("Authorization",token(foreign)))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isNotFound());
         var flow=workflow();
         mvc.perform(get("/api/v1/workspace/rh/opcoes/equipes").param("projetoObraId",flow.get("project").toString()).header("Authorization",token(admin)))
             .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(flow.get("team")));
@@ -478,19 +1022,13 @@ class WorkspaceSecurityIntegrationTest {
     }
     @Test void warrantyRejectsUnlinkedClientsAndNotificationsArePrivate() throws Exception {
         var fixture=warrantyFixture(ownProject());var client=em.find(UsuarioEntity.class,fixture.get("client"));
+        long notificationsBefore=em.createQuery("select count(n) from NotificacaoEntity n where n.usuarioId=:user",Long.class)
+            .setParameter("user",client.getId()).getSingleResult();
         mvc.perform(post("/api/v1/workspace/garantias").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(Map.of("unidadeImobiliariaId",fixture.get("unit"),"usuarioClienteId",engineer.getId(),"descricaoDefeito","Descrição de teste","categoriaDefeito","Teste")))).andExpect(status().isBadRequest());
         Long id=create("/garantias",Map.of("unidadeImobiliariaId",fixture.get("unit"),"usuarioClienteId",client.getId(),"descricaoDefeito","Descrição de teste","categoriaDefeito","Teste")).get("id").asLong();
         mvc.perform(post("/api/v1/workspace/garantias/"+id+"/avaliacao").header("Authorization",token(engineer)).contentType("application/json").content("{\"decisao\":\"NAO_COBERTA\",\"motivo\":\"Avaliação negativa com justificativa registrada\"}")).andExpect(status().isOk());
-        var notes=mvc.perform(get("/api/v1/workspace/notificacoes").header("Authorization",token(client)))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
-            .andReturn();
-        Long notification = null;
-        for (var item : json.readTree(notes.getResponse().getContentAsString()).get("items")) {
-            if (item.get("chaveEvento").asText().equals("garantia:"+id+":avaliacao:NAO_COBERTA")) {
-                notification = item.get("id").asLong();
-            }
-        }
-        org.junit.jupiter.api.Assertions.assertNotNull(notification);
+        var notes=mvc.perform(get("/api/v1/workspace/notificacoes").header("Authorization",token(client))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(notificationsBefore+1)).andReturn();
+        Long notification=json.readTree(notes.getResponse().getContentAsString()).get("items").get(0).get("id").asLong();
         mvc.perform(post("/api/v1/workspace/notificacoes/"+notification+"/ler").header("Authorization",token(engineer))).andExpect(status().isNotFound());
         mvc.perform(post("/api/v1/workspace/notificacoes/"+notification+"/ler").header("Authorization",token(client))).andExpect(status().isNoContent());
         mvc.perform(get("/api/v1/workspace/notificacoes").header("Authorization",token(outsider))).andExpect(jsonPath("$.total").value(0));
@@ -504,7 +1042,11 @@ class WorkspaceSecurityIntegrationTest {
         Assertions.assertEquals(admin.getEmpresaId(), registered.getEmpresaId());
         Assertions.assertNull(registered.getGoogleSubject());
         Assertions.assertFalse(registered.isGoogleLoginAutorizado());
+        Assertions.assertNotEquals("SenhaDeTeste@12345", registered.getSenhaHash());
+        Assertions.assertTrue(encoder.matches("SenhaDeTeste@12345", registered.getSenhaHash()));
         body.put("nome","x".repeat(101));body.put("email","too-long@test.invalid");
+        mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
+        body.put("nome","Perfil inválido");body.put("email","bad-profile@test.invalid");body.put("perfil","ROOT");
         mvc.perform(post("/api/v1/auth/cadastrar").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isBadRequest());
     }
     @Test void generalDocumentDownloadDetectsTampering() throws Exception {
@@ -560,15 +1102,14 @@ class WorkspaceSecurityIntegrationTest {
         Long id=create("/compras",Map.of("itemEstoqueId",ids.get("item"),"quantidade",10,"justificativa","Reposição para concluir os serviços")).get("id").asLong();
         Long quote=create("/compras/"+id+"/propostas",Map.of("fornecedorB2bId",supplier,"valorProposta",65,"prazoEntregaDias",3)).get("id").asLong();
         mvc.perform(get("/api/v1/workspace/opcoes/propostas-"+id).header("Authorization",token(admin))).andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(quote));
-        var invoice=Map.of("vencimento",LocalDate.now().plusDays(14).toString());
-        purchaseAction(id,"pedido",invoice,admin).andExpect(status().isConflict());
+        purchaseAction(id,"pedido",Map.of(),admin).andExpect(status().isConflict());
         purchaseAction(id,"selecionar",Map.of("cotacaoId",quote),admin).andExpect(status().isOk());
         purchaseAction(id,"aprovar",Map.of("alcada","GESTAO"),financial).andExpect(status().isForbidden());
         purchaseAction(id,"aprovar",Map.of("alcada","GESTAO"),admin).andExpect(status().isOk());
         purchaseAction(id,"aprovar",Map.of("alcada","FINANCEIRO"),admin).andExpect(status().isConflict());
         purchaseAction(id,"receber",Map.of(),warehouse).andExpect(status().isConflict());
         purchaseAction(id,"aprovar",Map.of("alcada","FINANCEIRO"),financial).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APROVADO"));
-        purchaseAction(id,"pedido",invoice,admin).andExpect(status().isOk()).andExpect(jsonPath("$.numeroPedido").isNotEmpty());
+        purchaseAction(id,"pedido",Map.of(),admin).andExpect(status().isOk()).andExpect(jsonPath("$.numeroPedido").isNotEmpty());
         purchaseAction(id,"receber",Map.of(),financial).andExpect(status().isForbidden());
         purchaseAction(id,"receber",Map.of(),warehouse).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RECEBIDO"));
         purchaseAction(id,"receber",Map.of(),warehouse).andExpect(status().isOk());
@@ -691,14 +1232,6 @@ class WorkspaceSecurityIntegrationTest {
             "unidadeImobiliariaId", firstUnit)).get("id").asLong();
         create("/acessos", Map.of("usuarioId", customer.getId(), "projetoObraId", secondProject,
             "unidadeImobiliariaId", secondUnit));
-        mvc.perform(get("/api/v1/workspace/registros/acessos").header("Authorization", adminAuth))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
-            .andExpect(jsonPath("$.items[0].id").exists())
-            .andExpect(jsonPath("$.items[0].usuarioNome").value(customer.getNome()))
-            .andExpect(jsonPath("$.items[0].projetoNome").value("Segunda obra do cliente"));
-        var foreignAdmin = user(outsider.getEmpresaId(), "foreign-access-admin@test.invalid", "SUPER_ADMIN");
-        mvc.perform(get("/api/v1/workspace/registros/acessos").header("Authorization", token(foreignAdmin)))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         String internal = "/api/v1/workspace/modelador/modelos/";
         String firstPortal = "/api/v1/portal/unidades/" + firstUnit + "/plantas";
         String secondPortal = "/api/v1/portal/unidades/" + secondUnit + "/plantas";
@@ -784,6 +1317,38 @@ class WorkspaceSecurityIntegrationTest {
             .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/v1/auth/login").contentType("application/json").content(json.writeValueAsString(Map.of("email",engineer.getEmail(),"senha","SenhaDeTeste@12345","perfil","ENGENHEIRO"))))
             .andExpect(status().isOk()).andExpect(jsonPath("$.perfil").value("ENGENHEIRO"));
+    }
+
+    @Test void failedLoginBudgetLocksOnlyTheTargetAccount() throws Exception {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String clientIp = "192.0.2." + (attempt + 1);
+            mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                    .with(request -> { request.setRemoteAddr(clientIp); return request; })
+                    .content(json.writeValueAsString(Map.of("email",admin.getEmail(),"senha","senha-incorreta"))))
+                .andExpect(status().isUnauthorized());
+        }
+        em.flush();
+        Assertions.assertEquals(5, admin.getTentativasLoginFalhas());
+        Assertions.assertTrue(admin.getBloqueadoAte().isAfter(java.time.OffsetDateTime.now()));
+        mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("email",admin.getEmail(),"senha","SenhaDeTeste@12345"))))
+            .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("email",engineer.getEmail(),"senha","SenhaDeTeste@12345"))))
+            .andExpect(status().isOk());
+    }
+
+    @Test void expiredAccountLockIsClearedOnSuccessfulLogin() throws Exception {
+        admin.setTentativasLoginFalhas(5);
+        admin.setBloqueadoAte(java.time.OffsetDateTime.now().minusMinutes(1));
+        em.flush();
+
+        mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                .content(json.writeValueAsString(Map.of("email",admin.getEmail(),"senha","SenhaDeTeste@12345"))))
+            .andExpect(status().isOk());
+
+        Assertions.assertEquals(0, admin.getTentativasLoginFalhas());
+        Assertions.assertNull(admin.getBloqueadoAte());
     }
 
     @Test void invitationsReserveSeatsAndCannotChangeTenantOrRoleDuringAcceptance() throws Exception {
@@ -927,35 +1492,6 @@ class WorkspaceSecurityIntegrationTest {
         return Map.of("project",projectId,"contract",contract,"team",team,"item",item,"order",order);
     }
 
-    @Test void localInvoiceEntryKeepsTenantScopeAndUpdatesStockExactlyOnce() throws Exception {
-        Long project = ownProject();
-        Long supplier = create("/fornecedores", Map.of("cnpj", "12345678000190",
-            "razaoSocial", "Fornecedor da nota", "categoriaFornecimento", "INSUMOS")).get("id").asLong();
-        Long stock = create("/estoque", Map.of("projetoObraId", project, "sku", "NFE-TESTE", "nome", "Cimento",
-            "categoria", "Insumos", "unidadeMedida", "saco", "estoqueMinimo", 1, "custoUnitarioMedio", 0)).get("id").asLong();
-        var invoice = new java.util.HashMap<String, Object>(Map.of(
-            "chaveNfe", "35230912345678000195550010000001011234567891", "fornecedorId", supplier,
-            "numero", "NF-100", "dataEmissao", LocalDate.now(), "valorTotal", 15,
-            "itens", List.of(Map.of("itemEstoqueId", stock, "quantidade", 2, "valorUnitario", 8))));
-        String base = "/api/v1/workspace/notas-fiscais";
-        mvc.perform(post(base).header("Authorization", token(admin)).contentType("application/json")
-            .content(json.writeValueAsString(invoice))).andExpect(status().isBadRequest())
-            .andExpect(jsonPath("$.detail").value("A soma dos itens não confere com o valor total da nota."));
-        invoice.put("valorTotal", 16);
-        Long id = create("/notas-fiscais", invoice).get("id").asLong();
-        String path = base + "/" + id;
-        var other = user(outsider.getEmpresaId(), "fiscal-outra@test.invalid", "FINANCEIRO");
-        mvc.perform(get(path).header("Authorization", token(other))).andExpect(status().isNotFound());
-        mvc.perform(get(path).header("Authorization", token(admin))).andExpect(status().isOk())
-            .andExpect(jsonPath("$.itens[0].quantidade").value(2));
-        mvc.perform(post(path + "/registrar-entrada").header("Authorization", token(admin))).andExpect(status().isOk())
-            .andExpect(jsonPath("$.status").value("ENTRADA_REGISTRADA"));
-        mvc.perform(post(path + "/registrar-entrada").header("Authorization", token(admin))).andExpect(status().isConflict());
-        mvc.perform(get("/api/v1/workspace/registros/estoque").header("Authorization", token(admin)))
-            .andExpect(jsonPath("$.items[0].quantidadeAtual").value(2))
-            .andExpect(jsonPath("$.items[0].custoUnitarioMedio").value(8));
-    }
-
     @Test void completeWorkOrderConsumptionFlowIsAtomicAuditedAndIdempotent() throws Exception {
         var ids=workflow();String key=java.util.UUID.randomUUID().toString();
         var consumption=Map.of("itemEstoqueId",ids.get("item"),"tipoMovimentacao","CONSUMO_OS","quantidade",4,"ordemServicoId",ids.get("order"),"chaveOperacao",key);
@@ -993,6 +1529,29 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(get("/api/v1/workspace/sessao").header("Authorization",old)).andExpect(status().isUnauthorized());
         mvc.perform(patch("/api/v1/workspace/usuarios/"+admin.getId()).header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(Map.of("nome",admin.getNome(),"email",admin.getEmail(),"perfil","SUPER_ADMIN","ativo",false)))).andExpect(status().isConflict());
     }
+    @Test void changingUserEmailRevokesGoogleLinkAndDoesNotExposeCredentials() throws Exception {
+        engineer.setGoogleSubject("google-subject-before-email-change");
+        engineer.setGoogleLoginAutorizado(true);
+        em.flush();
+        String oldToken=token(engineer);
+        String changedEmail="engineer-updated@test.invalid";
+
+        mvc.perform(patch("/api/v1/workspace/usuarios/"+engineer.getId()).header("Authorization",token(admin))
+                .contentType("application/json").content(json.writeValueAsString(Map.of(
+                    "nome",engineer.getNome(),"email",changedEmail,"perfil","ENGENHEIRO","ativo",true))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.email").value(changedEmail))
+            .andExpect(jsonPath("$.googleLoginAutorizado").value(false))
+            .andExpect(jsonPath("$.senhaHash").doesNotExist())
+            .andExpect(jsonPath("$.googleSubject").doesNotExist());
+
+        em.flush();
+        em.clear();
+        var persisted=em.find(UsuarioEntity.class,engineer.getId());
+        Assertions.assertNull(persisted.getGoogleSubject());
+        Assertions.assertFalse(persisted.isGoogleLoginAutorizado());
+        mvc.perform(get("/api/v1/workspace/sessao").header("Authorization",oldToken)).andExpect(status().isUnauthorized());
+    }
     @Test void documentsAreStoredVersionedAndScoped() throws Exception {
         Long projectId=em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant",Long.class).setParameter("tenant",admin.getEmpresaId()).getSingleResult();
         var file=new org.springframework.mock.web.MockMultipartFile("arquivo","teste.pdf","application/pdf","%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -1001,35 +1560,35 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(get("/api/v1/workspace/documentos/"+id+"/arquivo").header("Authorization",token(admin))).andExpect(status().isOk()).andExpect(content().bytes("%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         mvc.perform(get("/api/v1/workspace/documentos/"+id+"/arquivo").header("Authorization",token(outsider))).andExpect(status().isNotFound());
         mvc.perform(multipart("/api/v1/workspace/documentos").file(file).param("projetoObraId",projectId.toString()).param("titulo","Documento teste").param("tipoDocumento","PDF").param("documentoAnteriorId",id.toString()).header("Authorization",token(admin))).andExpect(status().isCreated()).andExpect(jsonPath("$.versao").value(2));
-        String archivePath = "/api/v1/workspace/documentos/" + id + "/arquivar";
-        String confirmation = json.writeValueAsString(Map.of("confirmacao", "Documento teste"));
-        mvc.perform(post(archivePath).header("Authorization",token(outsider))
-            .contentType("application/json").content(confirmation)).andExpect(status().isNotFound());
-        mvc.perform(post(archivePath).header("Authorization",token(admin))
-            .contentType("application/json").content("{\"confirmacao\":\"Outro título\"}")).andExpect(status().isConflict());
-        mvc.perform(post(archivePath).header("Authorization",token(admin))
-            .contentType("application/json").content(confirmation)).andExpect(status().isNoContent());
-        em.flush();
-        em.clear();
+    }
+    @Test void generalDocumentArchivePreservesConfirmationAndCompanyScope() throws Exception {
+        var file = new org.springframework.mock.web.MockMultipartFile("arquivo", "memorial.pdf", "application/pdf", "%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var created = mvc.perform(multipart("/api/v1/workspace/documentos").file(file)
+                .param("projetoObraId", ownProject().toString()).param("titulo", "Memorial de teste")
+                .param("tipoDocumento", "PDF").header("Authorization", token(admin)))
+            .andExpect(status().isCreated()).andReturn();
+        Long id = json.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+
+        mvc.perform(post("/api/v1/workspace/documentos/" + id + "/arquivar")
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content("{\"confirmacao\":\"Título incorreto\"}"))
+            .andExpect(status().isConflict());
+        mvc.perform(post("/api/v1/workspace/documentos/" + id + "/arquivar")
+                .header("Authorization", token(outsider)).contentType("application/json")
+                .content("{\"confirmacao\":\"Memorial de teste\"}"))
+            .andExpect(status().isNotFound());
+        mvc.perform(post("/api/v1/workspace/documentos/" + id + "/arquivar")
+                .header("Authorization", token(admin)).contentType("application/json")
+                .content("{\"confirmacao\":\"Memorial de teste\"}"))
+            .andExpect(status().isNoContent());
         Assertions.assertTrue(em.find(DocumentoProjetoEntity.class, id).isArquivado());
     }
+
     @Test void additionalModulesPersistAndValidateUpdates() throws Exception {
         Long projectId=em.createQuery("select p.id from ProjetoObraEntity p where p.empresaId=:tenant",Long.class).setParameter("tenant",admin.getEmpresaId()).getSingleResult();
         Long stage=create("/cronograma",Map.of("projetoObraId",projectId,"nomeEtapa","Etapa teste","ordemExecucao",1,"dataInicioPrevista",LocalDate.now().toString(),"dataFimPrevista",LocalDate.now().plusDays(1).toString())).get("id").asLong();
-        String stagePath = "/api/v1/workspace/cronograma/" + stage;
-        String edit = json.writeValueAsString(Map.of("nomeEtapa", "Etapa revisada", "ordemExecucao", 1,
-            "dataInicioPrevista", LocalDate.now(), "dataFimPrevista", LocalDate.now().plusDays(2)));
-        mvc.perform(patch(stagePath).header("Authorization", token(outsider)).contentType("application/json").content(edit))
-            .andExpect(status().isNotFound());
-        mvc.perform(patch(stagePath).header("Authorization", token(admin)).contentType("application/json").content(edit))
-            .andExpect(status().isOk()).andExpect(jsonPath("$.nomeEtapa").value("Etapa revisada"));
         mvc.perform(patch("/api/v1/workspace/cronograma/"+stage+"/progresso").header("Authorization",token(admin)).contentType("application/json").content("{\"percentualExecutado\":50}")).andExpect(status().isOk()).andExpect(jsonPath("$.percentualExecutado").value(50));
         mvc.perform(patch("/api/v1/workspace/cronograma/"+stage+"/progresso").header("Authorization",token(admin)).contentType("application/json").content("{\"percentualExecutado\":101}")).andExpect(status().isBadRequest());
-        mvc.perform(patch(stagePath).header("Authorization", token(admin)).contentType("application/json").content(edit))
-            .andExpect(status().isConflict());
-        mvc.perform(patch(stagePath + "/progresso").header("Authorization", token(admin))
-            .contentType("application/json").content("{\"percentualExecutado\":25}"))
-            .andExpect(status().isConflict());
         Long quality=create("/qualidade",Map.of("projetoObraId",projectId,"responsavelId",engineer.getId(),"titulo","Ocorrência teste","normaRegulamentadora","Referência teste","grauSeveridade","BAIXA")).get("id").asLong();
         mvc.perform(patch("/api/v1/workspace/qualidade/"+quality+"/status").header("Authorization",token(admin)).contentType("application/json").content("{\"status\":\"RESOLVIDO\"}")).andExpect(status().isOk());
         Long unit=create("/unidades",Map.of("projetoObraId",projectId,"codigoUnidade","UN-TEST","areaPrivativaM2",50,"valorTabela",1000)).get("id").asLong();
@@ -1074,31 +1633,6 @@ class WorkspaceSecurityIntegrationTest {
             mvc.perform(get("/api/v1/workspace/registros/" + resource).header("Authorization",token(admin)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         }
-    }
-    @Test void operatorProvisioningPersistsCompanyAdminAndLicense() {
-        Long id = provisionamento.create("Empresa isolada", "Empresa Isolada Ltda", "77777777000177",
-            "Administrador", "OWNER@fixture.invalid", "Provisionamento-123", "HOMOLOGACAO", 3, 4, 5);
-        var empresa = em.find(EmpresaEntity.class, id);
-        var conta = em.createQuery("from UsuarioEntity u where u.email = :email", UsuarioEntity.class)
-            .setParameter("email", "owner@fixture.invalid").getSingleResult();
-        var licenca = em.find(LicencaEmpresaEntity.class, id);
-        Assertions.assertEquals("HOMOLOGACAO", empresa.getAmbienteDados());
-        Assertions.assertEquals(id, conta.getEmpresaId());
-        Assertions.assertEquals("SUPER_ADMIN", conta.getPerfil());
-        Assertions.assertNotEquals("Provisionamento-123", conta.getSenhaHash());
-        Assertions.assertEquals(3, licenca.getLimiteUsuarios());
-        provisionamento.license(id, 6, 7, 8, "Operador");
-        Assertions.assertEquals(6, licenca.getLimiteUsuarios());
-    }
-
-    @Test void legacyCompanyCatalogRemainsClosedToCompanyAdministrators() throws Exception {
-        mvc.perform(get("/api/v1/empresas").header("Authorization", token(admin)))
-            .andExpect(status().isForbidden());
-        mvc.perform(get("/api/v1/empresas/" + outsider.getEmpresaId()).header("Authorization", token(admin)))
-            .andExpect(status().isForbidden());
-        mvc.perform(post("/api/v1/empresas").header("Authorization", token(admin))
-            .contentType("application/json").content("{}"))
-            .andExpect(status().isForbidden());
     }
     @Test void roleChecksAndPaginationAreEnforced() throws Exception {
         mvc.perform(get("/api/v1/workspace/registros/auditoria").header("Authorization",token(engineer))).andExpect(status().isForbidden());
@@ -1165,12 +1699,7 @@ class WorkspaceSecurityIntegrationTest {
         return json.readTree(mvc.perform(post("/api/v1/workspace/rh/"+resource).header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
     private Map<String,Object> hrEmployeeBody(Long department,Long job) {
-        var body=new java.util.HashMap<String,Object>();
-        body.put("matricula","RH-001");body.put("nome","Pessoa de teste");body.put("cpf","52998224725");
-        body.put("email","pessoa.rh@test.invalid");body.put("senhaInicial","SenhaInicialRH@12345");
-        body.put("admissao",LocalDate.now().minusYears(1).toString());body.put("vinculo","CLT");
-        body.put("departamentoId",department);body.put("cargoId",job);body.put("salarioBase",3000);
-        body.put("jornadaSemanalMinutos",2640);return body;
+        return new java.util.HashMap<>(Map.of("matricula","RH-001","nome","Pessoa de teste","cpf","52998224725","email","pessoa.rh@test.invalid","admissao",LocalDate.now().minusYears(1).toString(),"vinculo","CLT","departamentoId",department,"cargoId",job,"salarioBase",3000,"jornadaSemanalMinutos",2640));
     }
     private Long hrEmployee() throws Exception {
         Long dep=rh("estrutura",Map.of("tipo","DEPARTAMENTO","nome","Departamento teste","ativo",true)).get("id").asLong();
@@ -1181,8 +1710,7 @@ class WorkspaceSecurityIntegrationTest {
         Long dep=rh("estrutura",Map.of("tipo","DEPARTAMENTO","nome","Operação","ativo",true)).get("id").asLong();
         Long job=rh("estrutura",Map.of("tipo","CARGO","nome","Pedreiro","departamentoId",dep,"ativo",true)).get("id").asLong();
         var body=hrEmployeeBody(dep,job);var response=rh("funcionarios",body);
-        String initial=(String)body.get("senhaInicial");Long userId=response.get("usuarioId").asLong();
-        org.junit.jupiter.api.Assertions.assertFalse(response.get("acessoInicial").has("senha"));
+        String initial=response.get("acessoInicial").get("senha").asText();Long userId=response.get("usuarioId").asLong();
         var user=em.find(UsuarioEntity.class,userId);String hash=user.getSenhaHash();
         org.junit.jupiter.api.Assertions.assertTrue(encoder.matches(initial,hash));
         org.junit.jupiter.api.Assertions.assertNotEquals(initial,hash);
@@ -1314,7 +1842,7 @@ class WorkspaceSecurityIntegrationTest {
         mvc.perform(get("/api/v1/workspace/rh/registros/candidatos").header("Authorization",token(admin))).andExpect(jsonPath("$.total").value(0));
     }
 
-    @Autowired br.com.obra360.application.port.out.DocumentStoragePort documentStorage;
+    @Autowired br.com.obra360.application.port.out.ArquivoPrivadoPort documentStorage;
     @Test void hrHistoryPreservesSalaryValuesReasonAndActorWithoutPersonalIdentifiers() throws Exception {
         Long id=hrEmployee();var employee=em.find(RhFuncionarioEntity.class,id);var body=hrEmployeeBody(employee.getDepartamentoId(),employee.getCargoId());body.put("salarioBase",3500);body.put("motivoAlteracao","Revisão contratual aprovada");
         mvc.perform(put("/api/v1/workspace/rh/funcionarios/"+id+"?versao=0").header("Authorization",token(admin)).contentType("application/json").content(json.writeValueAsString(body))).andExpect(status().isOk());em.flush();

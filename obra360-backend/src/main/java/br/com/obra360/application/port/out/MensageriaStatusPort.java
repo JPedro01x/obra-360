@@ -1,7 +1,8 @@
 package br.com.obra360.application.port.out;
 
+import br.com.obra360.application.model.MensageriaMetricas;
+import java.time.OffsetDateTime;
+
 public interface MensageriaStatusPort {
-    record Contagens(long pendentesPublicacao, long aguardandoProcessamento,
-            long processados, long falhasConsumo, long atrasados) {}
-    Contagens consultar(Long empresaId);
+    MensageriaMetricas consultar(long empresaId, OffsetDateTime corteAtraso);
 }

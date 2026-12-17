@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-import type { ModelDraft, SavedModel } from '../domain/bim/modelGeometry';
+import type { ModelDraft, SavedModel } from '../services/modelGeometry';
 import { ModelPreview } from './ModelPreview';
 
 type Unit = { id: number; nome: string };

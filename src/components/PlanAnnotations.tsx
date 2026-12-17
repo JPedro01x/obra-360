@@ -1,7 +1,7 @@
 import React from 'react';
-import type { ModelDimension, ModelRoom, PlanPoint } from '../domain/bim/modelGeometry';
-import { dimensionGeometry } from '../domain/bim/planTopology';
-import type { DetectedRoom } from '../domain/bim/planRooms';
+import type { ModelDimension, ModelRoom, PlanPoint } from '../services/modelGeometry';
+import { dimensionGeometry } from '../services/planTopology';
+import type { DetectedRoom } from '../services/planRooms';
 
 export function polygonPath(points: PlanPoint[]) {
   return points.length ? `M ${points.map((p) => `${p.x} ${p.z}`).join(' L ')} Z` : '';

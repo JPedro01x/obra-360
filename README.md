@@ -1,6 +1,47 @@
 # Obra360
 
-Gestão da construção com React, TypeScript e API Java 21/Spring Boot. O modo padrão consulta o banco de dados; os dados de demonstração só aparecem quando habilitados explicitamente.
+**Da planta à gestão da execução da obra.**
+
+O Obra360 é uma plataforma web corporativa para organizar informações e rotinas de construtoras e equipes de obra. O projeto reúne, em um só ambiente, cadastros, planejamento, execução, suprimentos, documentos e acompanhamento operacional, com acesso separado por empresa e permissões de usuário.
+
+## O problema que o projeto busca resolver
+
+Em muitas obras, as informações ficam espalhadas entre planilhas, conversas, e-mails, arquivos e sistemas que não compartilham os mesmos dados. Isso dificulta descobrir qual é a versão correta, quem é responsável por uma tarefa, se um material foi recebido ou consumido e em que situação está cada serviço. A fragmentação também aumenta lançamentos repetidos e torna mais difícil reconstruir o histórico de uma decisão.
+
+O Obra360 busca reduzir esse desencontro ligando as informações ao contexto da empresa, do projeto e da operação. A proposta é dar às equipes um lugar comum para registrar o trabalho e acompanhar o que aconteceu, com permissões adequadas ao papel de cada pessoa.
+
+## O que a plataforma faz
+
+- **Organiza empresas e acessos:** contas, convites e permissões por perfil, com dados separados por empresa.
+- **Acompanha projetos e equipes:** responsáveis, prazos, equipes, etapas de cronograma e ordens de serviço.
+- **Conecta suprimentos à execução:** fornecedores, cotações, requisições, pedidos, materiais, entradas e saídas de estoque e consumo por ordem.
+- **Centraliza registros da obra:** documentos versionados, ocorrências de qualidade e segurança, contratos, unidades e atendimentos de garantia, conforme os módulos disponíveis.
+- **Apoia áreas internas:** recursos humanos administrativos, auditoria de operações e funções financeiras e de compras com escopo delimitado.
+- **Dá acesso controlado a participantes externos:** portais e vínculos para clientes e parceiros, onde configurados e autorizados pela empresa.
+- **Oferece ferramentas de planta:** edição e consulta de modelos 2D/3D e revisões, com limites descritos em [Modelador](docs/MODELADOR.md). Não substitui projeto executivo, cálculo estrutural ou aprovação profissional.
+- **Registra atividade e atualizações:** trilha de auditoria e notificações para eventos cobertos pelos fluxos implementados.
+
+## Como isso ajuda no dia a dia
+
+Um administrador configura a empresa e os perfis de acesso. A equipe cadastra um projeto, define responsáveis e vínculos operacionais e acompanha cronograma, ordens de serviço, documentos e materiais. Quando há uma movimentação ou alteração suportada, o sistema persiste o registro e mantém informações para consulta e auditoria. Cada pessoa acessa apenas as telas e operações permitidas ao seu perfil.
+
+Essa centralização ajuda a responder perguntas práticas: **o que está em andamento, quem está responsável, quais materiais foram movimentados e qual histórico está registrado?** A plataforma fornece estrutura para acompanhar esses dados; a qualidade dos resultados depende dos cadastros, da configuração e do uso feito pela empresa.
+
+## Para quem
+
+O sistema foi pensado para construtoras, incorporadoras e equipes envolvidas na gestão de obras: administração, engenharia, arquitetura, gerência de obra, equipes de campo, compras, almoxarifado, financeiro e recursos humanos. Clientes e outros parceiros podem receber acesso limitado aos dados que a empresa compartilhar com eles.
+
+## Estado e limites do projeto
+
+O Obra360 está em desenvolvimento e preparação de piloto. Parte dos fluxos principais já usa API e persistência em banco; telas históricas e modo de demonstração também existem e não devem ser confundidos com operações reais. Nem todo módulo tem o mesmo nível de integração ou validação.
+
+O modo local padrão usa um banco H2 persistente. PostgreSQL, serviços externos como Google, e-mail, IA e SEFAZ dependem de configuração e validação próprias; a presença de código ou de variáveis de ambiente não comprova que um serviço remoto esteja ativo. O projeto ainda precisa de validação no ambiente de destino e aceite operacional de uma empresa antes de ser tratado como uma implantação comercial concluída. Os limites e procedimentos estão descritos nos guias abaixo.
+
+## Tecnologias
+
+Interface em React e TypeScript; API em Java 21 com Spring Boot; persistência relacional por JPA e migrações Flyway em PostgreSQL, além do perfil H2 para desenvolvimento local. O modo padrão consulta o banco de dados; os dados de demonstração só aparecem quando habilitados explicitamente.
+
+O diagnóstico da arquitetura atual, os limites entre camadas e o roteiro de evolução incremental estão em [Avaliação de arquitetura](docs/ARQUITETURA-CLEAN.md).
 
 Autores: João Pedro e Marcos Henrique. O material acadêmico anterior está preservado em [docs/README-legado.md](docs/README-legado.md), como histórico; suas afirmações de integrações e conformidade não descrevem o estado atual.
 

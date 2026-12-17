@@ -1,5 +1,6 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.application.usecase.NotificacaoService;
 import br.com.obra360.domain.entity.MensagemChatEntity;
 import br.com.obra360.domain.repository.MensagemChatRepository;
 import br.com.obra360.domain.repository.UsuarioRepository;
@@ -21,6 +22,7 @@ public class ChatCorporativoService {
 
     private final MensagemChatRepository chatRepository;
     private final UsuarioRepository usuarioRepository;
+    private final NotificacaoService notifications;
 
     @Transactional
     public MensagemChatEntity enviar(Long remetenteId, Long destinatarioId, String conteudo) {
@@ -36,7 +38,10 @@ public class ChatCorporativoService {
             .conteudoMensagem(conteudo.trim())
             .lida(false)
             .build();
-        return chatRepository.save(mensagem);
+        MensagemChatEntity saved = chatRepository.save(mensagem);
+        notifications.sendOnce(destinatario.getId(), "chat:" + saved.getId(), "Nova mensagem de " + remetente.getNome()
+            + ". Abra Mensagens da equipe para responder.");
+        return saved;
     }
 
     @Transactional(readOnly = true)

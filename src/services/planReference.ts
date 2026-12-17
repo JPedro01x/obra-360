@@ -6,11 +6,19 @@ export type PlanReference = {
   z: number;
   width: number;
   height: number;
-  calibrated?: boolean;
 };
 
-import type { SavedPlanReference } from '../domain/bim/savedPlanReference';
-export type { SavedPlanReference } from '../domain/bim/savedPlanReference';
+export type SavedPlanReference = {
+  id: number;
+  nomeArquivo: string;
+  pavimentoId: string;
+  pagina: number;
+  x: number;
+  z: number;
+  largura: number;
+  altura: number;
+  calibrada: boolean;
+};
 
 export type OpenPlanReference = PlanReference & {
   file: File;

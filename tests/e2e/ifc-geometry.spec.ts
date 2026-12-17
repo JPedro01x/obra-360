@@ -50,7 +50,7 @@ test('parser converte IFC para schema 3 e preserva malha na serialização JSON 
   const outcome = await page.evaluate(async (fileBytes) => {
     const [{ parseRealIfc }, { validation }] = await Promise.all([
       import('/src/services/RealIfcParser.ts'),
-      import('/src/domain/bim/modelGeometry.ts'),
+      import('/src/services/modelGeometry.ts'),
     ]);
     const file = new File([new Uint8Array(fileBytes)], 'geometry-mm.ifc');
     const imported = await parseRealIfc(file, true);

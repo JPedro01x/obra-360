@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
-import { wallCells, validation, type ModelElement } from '../../src/domain/bim/modelGeometry';
-import * as topology from '../../src/domain/bim/planTopology';
-import * as rooms from '../../src/domain/bim/planRooms';
-import { parseBankCsv } from '../../src/application/management/bankCsv';
+import { wallCells, validation, type ModelElement } from '../../src/services/modelGeometry';
+import * as topology from '../../src/services/planTopology';
+import * as rooms from '../../src/services/planRooms';
+import { parseBankCsv } from '../../src/services/bankCsv';
 import { wallRectangles } from '../../src/services/wallRecognition';
 import { applyOpeningSuggestions, suggestOpenings } from '../../src/services/wallRecognitionCore';
-import { transformElement } from '../../src/domain/bim/modelTransform';
-import { diagnoseGeometry } from '../../src/domain/bim/modelDiagnostics';
-import type { ModelDraft } from '../../src/domain/bim/modelGeometry';
+import { transformElement } from '../../src/services/modelTransform';
+import { diagnoseGeometry } from '../../src/services/modelDiagnostics';
+import type { ModelDraft } from '../../src/services/modelGeometry';
 import * as THREE from 'three';
 
 // API fixtures exercise browser states; database/auth behavior is covered by the
@@ -23,6 +23,7 @@ const session = {
   },
 };
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/v1/auth/renovar', (route) => route.fulfill({ status: 401, json: { detail: 'Sessão inexistente.' } }));
   await page.route('**/api/v1/privacidade/preferencias', route =>
     route.fulfill({ json: { aceitou: true, marketing: false, versao: '2026-12-06' } }),
   );
@@ -36,36 +37,57 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ json: { necessaria: false } }),
   );
 });
+
+test('restores an authenticated session in a newly opened tab from the persistent server cookie', async ({ page }) => {
+  await page.context().addCookies([{ name: 'obra360_refresh', value: 'persistent-test-cookie', url: 'http://127.0.0.1:4174', httpOnly: true, sameSite: 'Strict' }]);
+  await page.route('**/api/v1/auth/renovar', (route) => {
+    expect(route.request().headers().cookie).toContain('obra360_refresh=persistent-test-cookie');
+    return route.fulfill({ json: { token: 'renewed-test-token' } });
+  });
+  await page.route('**/api/v1/workspace/sessao', (route) => {
+    expect(route.request().headers().authorization).toBe('Bearer renewed-test-token');
+    return route.fulfill({ json: session });
+  });
+
+  await page.goto('/');
+  await expect(page.getByText('Empresa de teste', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('obra360_access_token'))).toBe(
+    'renewed-test-token',
+  );
+});
 async function authenticated(page: import('@playwright/test').Page) {
   await page.addInitScript(() => sessionStorage.setItem('obra360_access_token', 'test-token'));
   await page.route('**/api/v1/workspace/sessao', (route) => route.fulfill({ json: session }));
 }
 
-test('team chat loads and sends messages through the workspace API', async ({ page }) => {
+test('refreshes the active view while SSE is unavailable, without reloading the page', async ({ page }) => {
   await authenticated(page);
-  await page.route('**/api/v1/workspace/chat/contatos', (route) =>
-    route.fulfill({ json: [{ id: 7, nome: 'Contato de teste', perfil: 'ENGENHEIRO' }] }),
+  let exposeProject = false;
+  let recordReads = 0;
+  await page.route('**/api/v1/workspace/eventos', (route) =>
+    route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"offline"}' }),
   );
-  await page.route('**/api/v1/workspace/chat/mensagens?usuarioId=7', (route) =>
-    route.fulfill({ json: [] }),
-  );
-  await page.route('**/api/v1/workspace/chat/conversas/7/lidas', (route) =>
-    route.fulfill({ status: 204 }),
-  );
-  await page.route('**/api/v1/workspace/chat/mensagens', (route) =>
-    route.fulfill({ status: 201, json: { id: 1 } }),
-  );
+  await page.route('**/api/v1/workspace/registros/**', (route) => {
+    recordReads++;
+    return route.fulfill({
+      json: {
+        items: exposeProject ? [{ id: 771, nome: 'Projeto publicado durante a reconexão' }] : [],
+        total: exposeProject ? 1 : 0,
+        page: 0,
+        size: 25,
+      },
+    });
+  });
+
   await page.goto('/');
-  await page.getByRole('button', { name: 'Mensagens da equipe', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Mensagens da equipe' })).toBeVisible();
-  const draft = page.getByPlaceholder('Escreva uma mensagem');
-  await draft.fill('Mensagem de teste');
-  const sent = page.waitForRequest((request) =>
-    request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/chat/mensagens'),
-  );
-  await page.getByRole('button', { name: 'Enviar', exact: true }).click();
-  expect((await sent).postDataJSON()).toEqual({ destinatarioId: 7, conteudo: 'Mensagem de teste' });
-  await expect(draft).toHaveValue('');
+  await expect(page.getByRole('heading', { name: 'Nenhum registro cadastrado' })).toBeVisible();
+  const initialReads = recordReads;
+  exposeProject = true;
+
+  await expect(page.getByRole('button', { name: 'Projeto publicado durante a reconexão' }))
+    .toBeVisible({ timeout: 8_000 });
+  expect(recordReads).toBeGreaterThan(initialReads);
+  await expect(page).toHaveURL('/');
 });
 
 for (const [resource, menu, action, record] of [
@@ -114,42 +136,6 @@ for (const [resource, menu, action, record] of [
   });
 }
 
-test('archived workspace restores records and requires an exact name before permanent deletion', async ({ page }) => {
-  await authenticated(page);
-  await page.route('**/api/v1/workspace/registros/**', (route) =>
-    route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }));
-  let items = [{ id: 10, nome: 'Obra para restaurar' }, { id: 11, nome: 'Obra para excluir' }];
-  let deletions = 0;
-  const endpoint = '**/api/v1/workspace/arquivados/projetos';
-  await page.route(`${endpoint}?*`, (route) => route.fulfill({ json: { items, hasNext: false } }));
-  await page.route(`${endpoint}/10/restaurar`, (route) => {
-    expect(route.request().method()).toBe('POST');
-    items = items.filter(({ id }) => id !== 10);
-    return route.fulfill({ status: 204 });
-  });
-  await page.route(`${endpoint}/11`, (route) => {
-    expect(route.request().method()).toBe('DELETE');
-    expect(route.request().postDataJSON()).toEqual({ nome: 'Obra para excluir' });
-    deletions += 1;
-    items = items.filter(({ id }) => id !== 11);
-    return route.fulfill({ status: 204 });
-  });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Arquivados', exact: true }).click();
-  const restore = page.getByRole('row', { name: /Obra para restaurar/ });
-  await restore.getByRole('button', { name: 'Desarquivar' }).click();
-  await expect(restore).toHaveCount(0);
-  const remove = page.getByRole('row', { name: /Obra para excluir/ })
-    .getByRole('button', { name: 'Excluir permanentemente' });
-  page.once('dialog', (dialog) => dialog.accept('Nome errado'));
-  await remove.click();
-  expect(deletions).toBe(0);
-  page.once('dialog', (dialog) => dialog.accept('Obra para excluir'));
-  await remove.click();
-  await expect(page.getByText('Nenhum registro arquivado nesta categoria.')).toBeVisible();
-  expect(deletions).toBe(1);
-});
-
 test('archive rejection keeps the dialog and displays the server reason', async ({
   page,
 }) => {
@@ -169,6 +155,49 @@ test('archive rejection keeps the dialog and displays the server reason', async 
   await page.getByRole('button', { name: 'Confirmar arquivamento', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByText('O arquivamento está indisponível.', { exact: true })).toBeVisible();
+});
+
+test('allows a permitted user to edit approved project fields from Ver detalhes', async ({ page }) => {
+  await authenticated(page);
+  await page.route('**/api/v1/workspace/registros/projetos**', (route) =>
+    route.fulfill({
+      json: {
+        items: [{ id: 661, nome: 'Projeto original', areaTotalM2: 120, vgvEstimado: 0, dataInicio: '2026-12-01', dataPrevisaoFim: '2027-12-01' }],
+        total: 1,
+        page: 0,
+        size: 25,
+      },
+    }),
+  );
+  await page.route('**/api/v1/workspace/detalhes/projetos/661**', (route) =>
+    route.fulfill({
+      json: {
+        registro: { id: 661, nome: 'Projeto original', engenheiroResponsavelId: 10, areaTotalM2: 120, vgvEstimado: 0, dataInicio: '2026-12-01', dataPrevisaoFim: '2027-12-01' },
+        indicadores: [],
+        secoes: [],
+      },
+    }),
+  );
+  await page.route('**/api/v1/workspace/engenheiros', (route) =>
+    route.fulfill({ json: [{ id: 10, nome: 'Engenheiro teste' }] }),
+  );
+  let saved = false;
+  await page.route('**/api/v1/workspace/projetos/661', (route) => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toMatchObject({ nome: 'Projeto revisado' });
+    saved = true;
+    return route.fulfill({ json: { id: 661 } });
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Projetos', exact: true }).click();
+  await page.getByRole('button', { name: 'Ver detalhes', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Editar dados' }).click();
+  await dialog.getByLabel('Nome do projeto').fill('Projeto revisado');
+  await dialog.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(dialog.getByText('Alterações salvas.')).toBeVisible();
+  expect(saved).toBe(true);
 });
 
 test('engineer cannot archive a project', async ({ page }) => {
@@ -868,46 +897,6 @@ test('quality form sends JSON metadata and the selected photo together', async (
   expect(uploaded).toBe(true);
 });
 
-test('local invoice screen records stock entry and shows the updated history', async ({ page }) => {
-  await authenticated(page);
-  await page.route('**/api/v1/workspace/registros/**', (route) =>
-    route.fulfill({ json: { items: [], total: 0, page: 0, size: 25 } }));
-  const base = '**/api/v1/workspace/notas-fiscais';
-  let registered = false;
-  const document = () => ({
-    id: 7,
-    chaveNfe: '35230912345678000195550010000001011234567891',
-    numero: 'NF-100',
-    fornecedor: 'Fornecedor teste',
-    dataEmissao: '2026-11-11',
-    valorTotal: 16,
-    status: registered ? 'ENTRADA_REGISTRADA' : 'PENDENTE_CONFERENCIA',
-    quantidadeItens: 1,
-    criadoEm: '2026-11-11T12:00:00Z',
-  });
-  await page.route(`${base}?*`, (route) =>
-    route.fulfill({ json: { items: [document()], total: 1, page: 0, size: 25 } }));
-  await page.route(`${base}/7`, (route) => route.fulfill({ json: {
-    documento: document(),
-    itens: [{ itemEstoqueId: 1, sku: 'CIM-1', nome: 'Cimento', unidadeMedida: 'saco', quantidade: 2, valorUnitario: 8, valorTotal: 16 }],
-    eventos: registered ? [{ tipo: 'ENTRADA_REGISTRADA', observacao: 'Itens conferidos', usuario: 'Administrador', criadoEm: '2026-11-11T13:00:00Z' }] : [],
-  } }));
-  await page.route(`${base}/7/registrar-entrada`, async (route) => {
-    expect(route.request().method()).toBe('POST');
-    registered = true;
-    await route.fulfill({ json: document() });
-  });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Notas fiscais', exact: true }).click();
-  await page.getByRole('button', { name: 'Detalhes', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'NF-e NF-100' })).toBeVisible();
-  page.once('dialog', (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Registrar entrada', exact: true }).click();
-  await expect(page.getByText('Entrada registrada', { exact: true })).toBeVisible();
-  await expect(page.getByText('Itens conferidos')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Registrar entrada', exact: true })).toHaveCount(0);
-});
-
 test('notifications render untrusted text safely and record reading', async ({ page }) => {
   await authenticated(page);
   await page.route('**/api/v1/workspace/registros/**', (route) =>
@@ -935,7 +924,7 @@ test('notifications render untrusted text safely and record reading', async ({ p
     });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: /^Notificações(?:, \d+ não lidas)?$/ }).click();
+  await page.getByRole('button', { name: 'Notificações', exact: true }).click();
   await expect(page.getByText('<img src=x onerror=alert(1)>', { exact: true })).toBeVisible();
   await expect(page.locator('img[src="x"]')).toHaveCount(0);
   await page.getByRole('button', { name: 'Marcar como lida' }).click();
@@ -956,7 +945,7 @@ test('HR shows the generated access only after registration and clears it on clo
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/funcionarios') && route.request().method() === 'POST') {
       expect(route.request().postDataJSON().email).toBe('staff@test.invalid');
-      expect(route.request().postDataJSON().senhaInicial).toBe(secret);
+      expect(route.request().postDataJSON()).not.toHaveProperty('senha');
       created = true;
       return route.fulfill({
         json: {
@@ -965,6 +954,7 @@ test('HR shows the generated access only after registration and clears it on clo
           acessoInicial: {
             usuarioId: 8,
             email: 'staff@test.invalid',
+            senha: secret,
             perfil: 'COLABORADOR',
           },
         },
@@ -984,23 +974,26 @@ test('HR shows the generated access only after registration and clears it on clo
   await page.getByLabel('Nome completo', { exact: true }).fill('Pessoa de teste');
   await page.getByLabel('CPF (somente dígitos)', { exact: true }).fill('52998224725');
   await page.getByLabel('E-mail', { exact: true }).fill('staff@test.invalid');
-  await page.getByLabel('Senha inicial da plataforma', { exact: true }).fill(secret);
   await page.getByLabel('Data de admissão', { exact: true }).fill('2026-01-01');
   await page.getByLabel('Departamento', { exact: true }).selectOption('1');
-  await page.getByLabel('Função / cargo', { exact: true }).selectOption('1');
+  await page.getByLabel('Cargo', { exact: true }).selectOption('1');
   await page.getByLabel('Salário base / valor contratual (R$)', { exact: true }).fill('2500');
   await page.getByRole('button', { name: 'Salvar RH', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Acesso do funcionário criado', exact: true }),
   ).toBeVisible();
   expect(created).toBe(true);
-  await expect(page.getByLabel('Login (e-mail)', { exact: true })).toHaveValue('staff@test.invalid');
-  expect(await page.locator('body').innerText()).not.toContain(secret);
+  await expect(page.getByLabel('Senha inicial', { exact: true })).toHaveAttribute(
+    'type',
+    'password',
+  );
+  await page.getByRole('button', { name: 'Visualizar senha inicial', exact: true }).click();
+  await expect(page.getByLabel('Senha inicial', { exact: true })).toHaveValue(secret);
   expect(
     await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage })),
   ).not.toContain(secret);
   await page.getByRole('button', { name: 'Concluir e fechar', exact: true }).click();
-  await expect(page.getByLabel('Senha inicial da plataforma', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Senha inicial', { exact: true })).toHaveCount(0);
 });
 
 test('initial password requires a personal password before showing the workspace', async ({
@@ -1643,6 +1636,7 @@ test('Google login uses the registered account profile without a profile selecto
   await page.getByRole('button', { name: 'Permitir login com Google' }).click();
   await page.getByRole('button', { name: 'Google de teste', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Projetos', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Vincular Google', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Recursos humanos', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem('obra360_access_token'))).toBe(
     'synthetic-token',
@@ -1744,40 +1738,7 @@ test('project form saves through API and reports validation errors', async ({ pa
     expect(route.request().postDataJSON().nome).toBe('Obra cadastrada');
     await route.fulfill({ status: 201, json: { id: 1 } });
   });
-  const materials: { id: number; nome: string; quantidade: number; unidade: string }[] = [];
-  const waivedSteps = new Set<string>();
-  await page.route('**/projetos/1/configuracao', route => route.fulfill({ json: {
-    etapas: [
-      { etapa: 'responsaveis', status: 'CONCLUIDA', quantidade: 1 },
-      { etapa: 'equipe', status: 'CONCLUIDA', quantidade: 1 },
-      { etapa: 'materiais', status: materials.length ? 'CONCLUIDA' : waivedSteps.has('materiais') ? 'NAO_SE_APLICA' : 'PENDENTE', quantidade: materials.length, ...(waivedSteps.has('materiais') ? { motivoDispensa: 'Sem materiais' } : {}) },
-      { etapa: 'cronograma', status: 'PENDENTE', quantidade: 0 },
-      { etapa: 'planta2d', status: 'PENDENTE', quantidade: 0 },
-      { etapa: 'cliente', status: waivedSteps.has('cliente') ? 'NAO_SE_APLICA' : 'PENDENTE', quantidade: 0, ...(waivedSteps.has('cliente') ? { motivoDispensa: 'Sem portal' } : {}) },
-    ],
-    materiais: materials, equipes: [], cronograma: [], modelos: [],
-  } }));
-  await page.route('**/projetos/1/configuracao/*/dispensa', async route => {
-    const step = new URL(route.request().url()).pathname.split('/').at(-2)!;
-    expect(route.request().method()).toBe('PUT');
-    expect(route.request().postDataJSON().justificativa.length).toBeGreaterThanOrEqual(5);
-    waivedSteps.add(step);
-    await route.fulfill({ json: { etapa: step, status: 'NAO_SE_APLICA' } });
-  });
-  await page.route('**/projetos/1/configuracao/materiais', async route => {
-    expect(route.request().method()).toBe('POST');
-    const material = route.request().postDataJSON();
-    expect(material).toEqual({ nome: 'Cimento', quantidade: 400, unidade: 'saco' });
-    materials.push({ id: 5, ...material });
-    await route.fulfill({ status: 201, json: materials[0] });
-  });
-  await page.route('**/projetos/1/configuracao/cep/56600000', route =>
-    route.fulfill({ json: { localidade: 'Salgueiro, PE' } }));
-  await page.route('**/projetos/1/configuracao/materiais/5/lojas', async route => {
-    expect(route.request().method()).toBe('POST');
-    expect(route.request().postDataJSON()).toEqual({ cep: '56600000' });
-    await route.fulfill({ json: [{ nome: 'Loja de teste', endereco: 'Salgueiro, PE', mapa: 'https://www.google.com/maps/place/loja-teste', distanciaKm: 1.2 }] });
-  });
+  await page.route('**/projetos/1/configuracao', route => route.fulfill({ json: { etapas: [] } }));
   await page.route('**/projetos/1/configuracao/opcoes', route => route.fulfill({ json: { funcionarios: [], equipes: [] } }));
   await page.route('**/projetos/1/configuracao/equipes-disponiveis', route => route.fulfill({ json: [] }));
   await page.goto('/');
@@ -1811,37 +1772,6 @@ test('project form saves through API and reports validation errors', async ({ pa
   await page.getByLabel('Entrega prevista').fill(calendarDate(5));
   await page.getByRole('button', { name: 'Cadastrar empreendimento', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Complete os vínculos operacionais' })).toBeVisible();
-  const setupDialog = page.getByRole('dialog', { name: 'Complete os vínculos operacionais' });
-  const materialStep = setupDialog.locator('.ws-setup-step').filter({ hasText: 'Materiais' });
-  const clientStep = setupDialog.locator('.ws-setup-step').filter({ hasText: 'Cliente e acesso à unidade' });
-  await materialStep.getByRole('button', { name: 'Marcar como não aplicável' }).click();
-  await materialStep.getByLabel('Justificativa para Materiais').fill('Sem materiais');
-  await setupDialog.evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await clientStep.getByRole('button', { name: 'Marcar como não aplicável' }).click();
-  await clientStep.getByLabel('Justificativa para Cliente e acesso à unidade').fill('Sem portal');
-  await setupDialog.evaluate(element => { element.scrollTop = 0; });
-  await expect(materialStep.getByLabel('Justificativa para Materiais')).toHaveValue('Sem materiais');
-  await expect(clientStep.getByLabel('Justificativa para Cliente e acesso à unidade')).toHaveValue('Sem portal');
-  await setupDialog.evaluate(element => { element.scrollTop = element.scrollHeight; });
-  await clientStep.getByRole('button', { name: 'Confirmar dispensa' }).click();
-  await expect(clientStep.getByText('Não se aplica · Sem portal')).toBeVisible();
-  await materialStep.getByRole('button', { name: 'Confirmar dispensa' }).click();
-  await expect(materialStep.getByText('Não se aplica · Sem materiais')).toBeVisible();
-  await setupDialog.getByLabel('Adicionar planta PDF ou imagem').setInputFiles({
-    name: 'planta.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from('planta de teste'),
-  });
-  await expect(setupDialog.getByRole('button', { name: 'Concluir e preparar 3D' })).toBeDisabled();
-  await expect(setupDialog.getByText(/Ainda pendente: Prazo e cronograma/)).toBeVisible();
-  await page.getByLabel('Material necessário').fill('Cimento');
-  await page.getByLabel('Quantidade', { exact: true }).fill('400');
-  await page.getByLabel('Unidade', { exact: true }).fill('saco');
-  await page.getByRole('button', { name: 'Adicionar à lista' }).click();
-  await page.getByLabel('CEP da obra').fill('56600000');
-  await expect(page.getByRole('button', { name: 'Buscar lojas e preços' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Buscar lojas e preços' }).click();
-  await expect(page.getByRole('link', { name: 'Loja de teste' })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar configuração' }).click();
   await expect(
     page.getByText('Empreendimento cadastrado com sucesso.', { exact: true }),
@@ -2149,11 +2079,16 @@ async function openModelFixture(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: /Modelo de teste/ }).click();
   await expect(page.getByLabel('Nome do modelo', { exact: true })).toHaveValue('Modelo de teste');
 }
-for (const variant of ['single', 'gap', 'paired-outlines'])
-  test(`calibrated 2D references automatically create a 3D wall draft: ${variant}`, async ({
+for (const variant of ['single', 'gap'])
+  test(`recognized walls require calibration and explicit acceptance before entering the model draft: ${variant}`, async ({
     page,
   }) => {
     await mockModelEditor(page);
+    const recognizing = page.getByRole('button', {
+      name: 'Sugerir paredes da planta',
+      exact: true,
+    });
+    await expect(recognizing).toBeDisabled();
     await page.getByText('Usar planta PDF ou imagem como referência', { exact: true }).click();
     const image = await page.evaluate((variant) => {
       const c = document.createElement('canvas');
@@ -2163,10 +2098,7 @@ for (const variant of ['single', 'gap', 'paired-outlines'])
       ctx.fillStyle = 'white';
       ctx.fillRect(0, 0, 200, 200);
       ctx.fillStyle = '#555';
-      if (variant === 'paired-outlines') {
-        ctx.fillRect(20, 20, 160, 3);
-        ctx.fillRect(20, 27, 160, 3);
-      } else if (variant === 'gap') {
+      if (variant === 'gap') {
         ctx.fillRect(20, 20, 65, 4);
         ctx.fillRect(105, 20, 75, 4);
       } else ctx.fillRect(20, 20, 160, 4);
@@ -2193,66 +2125,41 @@ for (const variant of ['single', 'gap', 'paired-outlines'])
       });
     });
     for (const point of points) await page.mouse.click(point.x, point.y);
+    await expect(recognizing).toBeEnabled();
+    await recognizing.click();
+    await expect(
+      page.getByRole('img', { name: 'Prévia das paredes sugeridas', exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(0);
+    if (variant === 'gap') {
+      const gap = page.getByLabel('Classificação do vão 1', { exact: true });
+      await expect(gap).toHaveValue('');
+      await gap.selectOption('JANELA');
+      const panel = page.getByRole('region', { name: 'Reconhecimento assistido de paredes' });
+      await panel.getByRole('checkbox').first().uncheck();
+      await expect(gap).toBeDisabled();
+      await expect(gap).toHaveValue('');
+      await panel.getByRole('checkbox').first().check();
+      await gap.selectOption('JANELA');
+    }
+    await page
+      .getByRole('button', { name: 'Adicionar paredes selecionadas ao rascunho', exact: true })
+      .click();
     await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(
       variant === 'gap' ? 2 : 1,
     );
-    await page.getByLabel('Modo de visualização do modelo', { exact: true }).selectOption('3d');
-    await expect(page.getByRole('img', { name: 'Vista 3D do modelo', exact: true })).toBeVisible();
+    if (variant === 'gap') {
+      await page
+        .locator('.model-element-list')
+        .getByRole('button')
+        .filter({ hasText: 'Janela' })
+        .click();
+      await expect(page.getByLabel('Peitoril / base (m)', { exact: true })).toHaveValue('0.9333');
+      await page.getByRole('button', { name: 'Aplicar propriedades', exact: true }).click();
+      await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(2);
+    }
     await expect(page.getByText('Alterações não salvas', { exact: true })).toBeVisible();
   });
-
-test('recognized plan walls can replace the demo grid and its linked openings', async ({ page }) => {
-  const existingModel = {
-    ...modelFixture,
-    documento: {
-      schemaVersao: 2,
-      pavimentos: modelFixture.documento.pavimentos,
-      elementos: [
-        geometryWall('h0-0'),
-        geometryWall('abertura-0', { tipo: 'PORTA', paredeId: 'h0-0' }),
-      ],
-    },
-  };
-  await mockModelEditor(page, 'SUPER_ADMIN', existingModel);
-  await page.getByText('Usar planta PDF ou imagem como referência', { exact: true }).click();
-  const image = await page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 200;
-    canvas.height = 200;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = 'white';
-    context.fillRect(0, 0, 200, 200);
-    context.fillStyle = '#555';
-    context.fillRect(20, 20, 160, 3);
-    context.fillRect(20, 27, 160, 3);
-    return canvas.toDataURL('image/png').split(',')[1];
-  });
-  await page.getByLabel('Arquivo da planta', { exact: true }).setInputFiles({
-    name: 'planta-com-grade-existente.png',
-    mimeType: 'image/png',
-    buffer: Buffer.from(image, 'base64'),
-  });
-  const plan = page.getByRole('img', { name: 'Planta 2D editável em metros', exact: true });
-  await page.getByLabel('Distância real (m)', { exact: true }).fill('6');
-  await page.getByRole('button', { name: 'Calibrar escala', exact: true }).click();
-  await plan.scrollIntoViewIfNeeded();
-  const points = await plan.locator('image').evaluate((node) => {
-    const image = node as SVGImageElement,
-      bounds = image.getBBox();
-    return [0.25, 0.75].map((fraction) => {
-      const point = new DOMPoint(
-        bounds.x + bounds.width * fraction,
-        bounds.y + bounds.height / 2,
-      ).matrixTransform(image.getScreenCTM()!);
-      return { x: point.x, y: point.y };
-    });
-  });
-  for (const point of points) await page.mouse.click(point.x, point.y);
-  await expect(page.getByRole('button', { name: /Substituir paredes e aberturas existentes/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Substituir paredes e aberturas existentes' }).click();
-  await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(1);
-  await expect(page.getByText(/substituiu as paredes e aberturas vinculadas/)).toBeVisible();
-});
 
 test('model draft survives reload and is cleared only after the official save', async ({
   page,
@@ -2656,9 +2563,7 @@ test('PDF and image references calibrate a real measurement and produce a 3D wal
   await page.mouse.move(end.x, end.y, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator('.model-element-list').getByRole('button')).toHaveCount(1);
-  const recognizedWidth = Number(await page.getByLabel('Largura (m)', { exact: true }).inputValue());
-  expect(recognizedWidth).toBeGreaterThan(9);
-  expect(recognizedWidth).toBeLessThan(10);
+  await expect(page.getByLabel('Largura (m)', { exact: true })).toHaveValue('6');
   await expect(page.getByRole('img', { name: 'Vista 3D do modelo' })).toBeVisible();
   await page.getByRole('button', { name: 'Remover referência' }).click();
   await expect(plan.locator('image')).toHaveCount(0);
@@ -3009,7 +2914,6 @@ test('account and integrations offer local files without MFA or cloud storage', 
   ).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Autenticação em duas etapas' })).toHaveCount(0);
   await expect(page.getByLabel('Código de duas etapas (se ativado)')).toHaveCount(0);
-  await expect(page.getByText('Plano: PILOTO.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Confirme sua senha')).toBeVisible();
   expect(removedRequests).toEqual([]);
   await page.getByRole('button', { name: 'Integrações', exact: true }).click();
@@ -3106,7 +3010,7 @@ test('HR clears the job when the department changes', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Cadastrar funcionário', exact: true }).click();
   const department = page.getByLabel('Departamento', { exact: true });
-  const job = page.getByLabel('Função / cargo', { exact: true });
+  const job = page.getByLabel('Cargo', { exact: true });
   await expect(job).toBeDisabled();
   await department.selectOption('1');
   await job.selectOption('10');

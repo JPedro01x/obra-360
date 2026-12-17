@@ -1,14 +1,15 @@
 package br.com.obra360.application.service;
 
-import br.com.obra360.application.port.out.DocumentStoragePort;
-
 import br.com.obra360.domain.entity.ModeloReferenciaEntity;
-import br.com.obra360.domain.entity.ModeloReferenciaArquivoEntity;
+import br.com.obra360.application.port.out.ArquivoPrivadoPort;
 import jakarta.persistence.EntityManager;
 import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -24,7 +25,7 @@ import java.util.Objects;
 @Service @RequiredArgsConstructor
 public class ModeloReferenciaService {
     private final EntityManager em;
-    private final DocumentStoragePort storage;
+    private final ArquivoPrivadoPort storage;
 
     public ModeloReferenciaEntity find(Long id, Long tenant) {
         if (id == null) return null;
@@ -34,7 +35,7 @@ public class ModeloReferenciaService {
         return result;
     }
 
-    public ModeloReferenciaEntity save(Long tenant, Metadata metadata,
+    public ModeloReferenciaEntity save(Long tenant, ModeloReferenciaEntity current, Metadata metadata,
             MultipartFile file, ModeloDocumento document) throws IOException {
         if (document.pavimentos().stream().noneMatch(floor -> floor.id().equals(metadata.pavimentoId())))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pavimento da referência inexistente.");
@@ -45,10 +46,25 @@ public class ModeloReferenciaService {
         if (name.length() > 255 || !validFormat(name, bytes, metadata.pagina()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Envie um PDF, PNG, JPEG ou WebP válido.");
         String hash = hash(bytes);
+        String key;
+        if (current != null && current.getSha256().equals(hash)) {
+            key = current.getArquivoKey();
+        } else {
+            key = storage.put(bytes);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCompletion(int status) {
+                    if (status != STATUS_ROLLED_BACK) return;
+                    try { storage.delete(key); }
+                    catch (IOException | RuntimeException failure) {
+                        LoggerFactory.getLogger(ModeloReferenciaService.class)
+                            .warn("Falha ao remover referência após rollback", failure);
+                    }
+                }
+            });
+        }
         var result = new ModeloReferenciaEntity();
         result.setEmpresaId(tenant);
-        // Keep floor-plan uploads in the database: Render's free service has ephemeral
-        // local storage, so a deploy/restart must not orphan the saved revision metadata.
+        result.setArquivoKey(key);
         result.setNomeArquivo(name);
         result.setSha256(hash);
         result.setPavimentoId(metadata.pavimentoId());
@@ -59,28 +75,16 @@ public class ModeloReferenciaService {
         result.setAltura(metadata.altura());
         result.setCalibrada(metadata.calibrada());
         em.persist(result);
-        em.flush();
-        var content = new ModeloReferenciaArquivoEntity();
-        content.setReferenciaId(result.getId());
-        content.setConteudo(bytes);
-        em.persist(content);
         return result;
     }
 
     public byte[] read(ModeloReferenciaEntity reference) throws IOException {
         if (reference == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-        var content = em.find(ModeloReferenciaArquivoEntity.class, reference.getId());
-        byte[] bytes = content == null ? null : content.getConteudo();
-        // Backward compatibility for references created before database-backed storage.
-        if (bytes == null && reference.getArquivoKey() != null) {
-            try { bytes = storage.read(reference.getArquivoKey()); }
-            catch (NoSuchFileException failure) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND,
-                    "Arquivo de referência antigo indisponível. Importe a planta novamente e salve o modelo.");
-            }
+        byte[] bytes;
+        try { bytes = storage.read(reference.getArquivoKey()); }
+        catch (NoSuchFileException failure) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Arquivo de referência indisponível.");
         }
-        if (bytes == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND,
-            "Arquivo de referência indisponível. Importe a planta novamente e salve o modelo.");
         if (!reference.getSha256().equals(hash(bytes)))
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Integridade do arquivo de referência divergente.");
         return bytes;

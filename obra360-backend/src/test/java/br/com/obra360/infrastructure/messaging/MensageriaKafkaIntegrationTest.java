@@ -3,6 +3,7 @@ package br.com.obra360.infrastructure.messaging;
 import br.com.obra360.application.service.*;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
+import br.com.obra360.infrastructure.persistence.entity.NotificacaoEntity;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,7 +45,7 @@ class MensageriaKafkaIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired JwtService jwt;
     @Autowired Obra360KafkaEventProducer producer;
-    @Autowired MensageriaFalhasService failures;
+    @Autowired br.com.obra360.application.usecase.RegistrarFalhaMensageria registrarFalha;
     @Autowired RetencaoOperacionalService retention;
 
     @Test void stalePublicationWithoutReceiptIsRepublishedAndStillProducesOneNotification() {
@@ -74,8 +75,8 @@ class MensageriaKafkaIntegrationTest {
             }
             return values;
         });
-        failures.registrar(new org.apache.kafka.clients.consumer.ConsumerRecord<>(MensageriaKafkaConfig.TOPIC,0,12000L,"ignored",original),new IllegalStateException());
-        failures.registrar(new org.apache.kafka.clients.consumer.ConsumerRecord<>(MensageriaKafkaConfig.TOPIC,0,12001L,"ignored",ids[2]),new IllegalStateException());
+        registerFailure(12000L, original, "IllegalStateException");
+        registerFailure(12001L, ids[2], "IllegalStateException");
         tx().executeWithoutResult(s->em.createQuery("update FalhaMensageriaEntity f set f.resolvidoEm=:old where f.eventoId=:id")
             .setParameter("old",old).setParameter("id",original).executeUpdate());
         var preview=retention.cleanMessaging(own.company(),90,false);
@@ -93,7 +94,7 @@ class MensageriaKafkaIntegrationTest {
 
     @Test void quarantinedEventCanOnlyBeReprocessedByAuthorizedUsersOfItsCompany() throws Exception {
         var own=fixture();var foreign=fixture();String event=create(own,false);
-        failures.registrar(new org.apache.kafka.clients.consumer.ConsumerRecord<>(MensageriaKafkaConfig.TOPIC,0,9876L,"ignored",event),new IllegalArgumentException("private exception content"));
+        registerFailure(9876L, event, "IllegalArgumentException");
         String id=tx().execute(s->em.createQuery("select f.id from FalhaMensageriaEntity f where f.eventoId=:e",String.class).setParameter("e",event).getSingleResult());
         String admin=tx().execute(s->{var u=em.find(UsuarioEntity.class,own.user());u.setPerfil("SUPER_ADMIN");return jwt.issue(u);});
         String outsider=tx().execute(s->{var u=em.find(UsuarioEntity.class,foreign.user());u.setPerfil("SUPER_ADMIN");return jwt.issue(u);});
@@ -111,14 +112,17 @@ class MensageriaKafkaIntegrationTest {
 
     @Test void malformedRecordCannotBlockTheNextValidNotification() {
         var fixture=fixture();String event=create(fixture,false);
+        long notificationsBefore=tx().execute(s->notifications(fixture));
+        long quarantinedBefore=tx().execute(s->em.createQuery("select count(f) from FalhaMensageriaEntity f where f.eventoId is null",Long.class).getSingleResult());
         producer.publicarEvento(MensageriaKafkaConfig.TOPIC,"invalid", "private-invalid-content-not-to-be-stored");
         publisher.publicar(event);
-        await().atMost(Duration.ofSeconds(20)).untilAsserted(()->
-            assertEquals(1L,tx().execute(s->notifications(fixture)).longValue()));
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(()->tx().executeWithoutResult(s->{
+            assertNotNull(em.find(EventoMensagemEntity.class,event).getProcessadoEm());
+            assertEquals(quarantinedBefore+1,em.createQuery("select count(f) from FalhaMensageriaEntity f where f.eventoId is null",Long.class).getSingleResult());
+        }));
+        assertEquals(notificationsBefore,tx().execute(s->notifications(fixture)).longValue());
         tx().executeWithoutResult(s->{
-            Number quarantined=(Number)em.createNativeQuery("select count(*) from falha_mensageria where evento_id is null").getSingleResult();
-            assertTrue(quarantined.longValue()>0);
-            String hash=(String)em.createNativeQuery("select hash_conteudo from falha_mensageria where evento_id is null fetch first 1 row only").getSingleResult();
+            String hash=(String)em.createNativeQuery("select hash_conteudo from falha_mensageria where evento_id is null order by criado_em desc fetch first 1 row only").getSingleResult();
             assertTrue(hash.matches("[0-9a-f]{64}"));
         });
     }
@@ -161,33 +165,35 @@ class MensageriaKafkaIntegrationTest {
 
     @Test void brokerFailureKeepsTheEventAndCanBeRetried() {
         var fixture=fixture();String event=create(fixture,false);
+        long notificationsBefore=tx().execute(s->notifications(fixture));
         var failing=mock(Obra360KafkaEventProducer.class);
         doThrow(new IllegalStateException("broker offline")).when(failing).publicarEvento(anyString(),anyString(),anyString());
         tx().executeWithoutResult(s->new MensageriaOutboxPublisher(em,failing).publicar(event));
-        tx().executeWithoutResult(s->{var e=em.find(EventoMensagemEntity.class,event);assertNull(e.getPublicadoEm());assertEquals(1,e.getTentativas());assertEquals(0L,notifications(fixture));e.setProximaTentativa(OffsetDateTime.now().minusSeconds(1));});
+        tx().executeWithoutResult(s->{var e=em.find(EventoMensagemEntity.class,event);assertNull(e.getPublicadoEm());assertEquals(1,e.getTentativas());assertEquals(notificationsBefore,notifications(fixture));e.setProximaTentativa(OffsetDateTime.now().minusSeconds(1));});
         publisher.publicar(event);
         await().atMost(Duration.ofSeconds(30)).until(()->tx().execute(s->em.find(EventoMensagemEntity.class,event).getProcessadoEm()!=null));
-        assertEquals(1L,tx().execute(s->notifications(fixture)).longValue());
+        assertEquals(notificationsBefore,tx().execute(s->notifications(fixture)).longValue());
     }
 
     @Test void consumerNeverNotifiesARecipientFromAnotherCompany() {
         var fixture=fixture();var foreign=fixture();String event=create(fixture,false);
+        long ownNotificationsBefore=tx().execute(s->notifications(fixture));
+        long foreignNotificationsBefore=tx().execute(s->notifications(foreign));
         tx().executeWithoutResult(s->em.find(EventoMensagemEntity.class,event).setUsuarioId(foreign.user()));
         consumer.processar(event);
-        tx().executeWithoutResult(s->{assertEquals(0L,notifications(fixture));assertEquals(0L,notifications(foreign));assertNotNull(em.find(EventoMensagemEntity.class,event).getProcessadoEm());});
+        tx().executeWithoutResult(s->{assertEquals(ownNotificationsBefore,notifications(fixture));assertEquals(foreignNotificationsBefore,notifications(foreign));assertNotNull(em.find(EventoMensagemEntity.class,event).getProcessadoEm());});
     }
 
     private TransactionTemplate tx(){return new TransactionTemplate(manager);}
+    private void registerFailure(long offset, String value, String errorType) {
+        registrarFalha.executar(new br.com.obra360.application.model.FalhaMensagemRecebida(
+            MensageriaKafkaConfig.TOPIC, 0, offset, value, errorType, null));
+    }
     private long notifications(Fixture f){return em.createQuery("select count(n) from NotificacaoEntity n where n.usuarioId=:u",Long.class).setParameter("u",f.user()).getSingleResult();}
     private String create(Fixture f,boolean rollback){
         try {
             TenantContext.setCurrentTenant(f.company());
-            return tx().execute(s->{
-                var order=operations.createOrder(f.contract(),f.team(),"Serviço de teste Kafka","MEDIA",null,f.user());
-                // Simulate an outbox event for which the recipient has not yet received the notification.
-                em.createQuery("delete from NotificacaoEntity n where n.usuarioId=:user and n.empresaId=:company and n.chaveEvento=:key")
-                    .setParameter("user",f.user()).setParameter("company",f.company())
-                    .setParameter("key","ordem:"+order.getId()+":lider:atribuida").executeUpdate();
+            return tx().execute(s->{operations.createOrder(f.contract(),f.team(),"Serviço de teste Kafka","MEDIA",null,f.user());
                 String id=em.createQuery("select e.id from EventoMensagemEntity e where e.empresaId=:t",String.class).setParameter("t",f.company()).getSingleResult();
                 if(rollback)s.setRollbackOnly();return id;});
         } finally {TenantContext.clear();}

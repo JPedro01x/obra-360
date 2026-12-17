@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import type { DataQualityPort, Diagnosis } from '../application/dataQuality/DataQualityPort';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
+type Diagnosis = {
+  geradoEm: string;
+  ambienteDados: string;
+  contagens: Record<string, number>;
+  perfisAtivos: Record<string, number>;
+  alertas: { codigo: string; quantidade: number; mensagem: string }[];
+  escopo: string;
+};
 const names: Record<string, string> = {
   usuarios: 'Usuários',
   obras: 'Obras',
@@ -13,7 +21,7 @@ const names: Record<string, string> = {
   vinculosExternos: 'Vínculos externos',
   folhas: 'Folhas',
 };
-export function DataQuality({ quality }: { quality: DataQualityPort }) {
+export function DataQuality() {
   const workspaceRevision = useWorkspaceRefresh();
   const [data, setData] = useState<Diagnosis | null>(null),
     [error, setError] = useState(''),
@@ -21,7 +29,7 @@ export function DataQuality({ quality }: { quality: DataQualityPort }) {
   useEffect(() => {
     const c = new AbortController();
     setError('');
-    quality.diagnose(c.signal)
+    requestApi<Diagnosis>('/v1/workspace/dados/diagnostico', { signal: c.signal })
       .then((value) => {
         if (!c.signal.aborted) setData(value);
       })
@@ -29,7 +37,7 @@ export function DataQuality({ quality }: { quality: DataQualityPort }) {
         if (!c.signal.aborted) setError(e.message);
       });
     return () => c.abort();
-  }, [quality, revision, workspaceRevision]);
+  }, [revision, workspaceRevision]);
   return (
     <div className="rh-module">
       <div className="ws-title-row">

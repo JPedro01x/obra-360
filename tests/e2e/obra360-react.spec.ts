@@ -38,8 +38,23 @@ test.describe('Obra 360 - Definitive React Frontend E2E Suite', () => {
   test('4. Deve alternar entre o Modo Escuro e Modo Claro', async ({ page }) => {
     const themeBtn = page.locator('[data-testid="theme-toggle-btn"]').first();
     await themeBtn.click();
-    await page.waitForTimeout(500);
+    await expect(page.locator('html')).toHaveAttribute('data-obra-theme', 'light');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('obra360_appearance'))).toBe('light');
     await themeBtn.click();
+    await expect(page.locator('html')).toHaveAttribute('data-obra-theme', 'dark');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('obra360_appearance'))).toBe('dark');
+  });
+
+  test('navegação principal abre como menu lateral no celular', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const menu = page.getByTestId('mobile-nav-toggle');
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
+    await menu.click();
+    await expect(menu).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('button', { name: 'Central de Projetos & GED' })).toBeVisible();
+    await page.getByRole('button', { name: 'Central de Projetos & GED' }).click();
+    await expect(menu).toHaveAttribute('aria-expanded', 'false');
   });
 
   test('5. Deve validar o funcionamento do mapa 3D com canvas Three.js', async ({ page }) => {

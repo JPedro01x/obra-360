@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { RoleId, ThemeMode, AuthUser, RegisteredAccount } from '../types';
+import { BrandMark } from './BrandMark';
 import { USER_ROLES } from '../data/mockData';
 import { 
   KeyRound, ShieldCheck, Lock, Mail, User, 
@@ -242,9 +243,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
         <div className={`border rounded-3xl p-5 sm:p-6 lg:p-8 flex flex-col justify-between shadow-2xl space-y-4 sm:space-y-6 ${cardBg}`}>
           <div className="space-y-2 sm:space-y-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center shadow-lg shadow-orange-500/20 font-black text-xl sm:text-2xl text-white tracking-wider shrink-0">
-                360
-              </div>
+              <BrandMark className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl shadow-lg shadow-black/20" />
               <div>
                 <h1 className={`font-extrabold text-xl sm:text-2xl ${textTitle}`}>Obra360</h1>
                 <p className="text-[11px] sm:text-xs text-orange-500 font-bold">Plataforma B2B/B2C da Construção & Imóveis</p>

@@ -61,4 +61,4 @@ Referências: [Google](https://developers.google.com/identity/gsi/web/guides/ver
 
 ## Busca de lojas na configuração da obra
 
-Configure GOOGLE_PLACES_API_KEY apenas no ambiente privado do backend e habilite Places API (New) e Geocoding API no Google Cloud. Restrinja a chave a essas APIs e configure limites de uso. Ao clicar em Buscar lojas, o backend geocodifica o CEP, pesquisa lojas de material de construção com viés de localização de até 50 km e ordena os resultados pela distância calculada em linha reta. O nome do material e o CEP são enviados aos provedores; os resultados não são gravados e não indicam preço ou disponibilidade em estoque. Sem a chave ou com as APIs desabilitadas, a tela informa indisponibilidade e permite abrir a busca diretamente no Google Maps.
+Configure GOOGLE_PLACES_API_KEY apenas no ambiente privado do backend, com Places API (New) habilitada. Restrinja a chave à API e configure os limites de uso no provedor. Ao clicar em Buscar lojas, são enviados o nome do material e a localidade informada. Os resultados não são gravados e não indicam disponibilidade em estoque. Sem a chave, o usuário pode abrir a busca diretamente no Google Maps.

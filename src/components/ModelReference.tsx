@@ -57,21 +57,25 @@ export function ModelReference({
   }, [initialFile]);
 
   return (
-    <details className="model-plan-tools" open={initiallyOpen}>
-      <summary>Usar planta PDF ou imagem como referência</summary>
-      <p>
-        Use uma planta exportada do CAD em PDF ou imagem nítida. Ao importar, o modelador detecta
-        traços de paredes e cria automaticamente um rascunho 3D usando uma escala inicial estimada
-        e a altura do pavimento. Calibre uma distância cotada para corrigir a escala e gerar sugestões
-        precisas. Você também pode traçar paredes manualmente.
-      </p>
-      <p>
-        Cada revisão pode guardar um arquivo, a página aberta e a escala. Salvar modelo registra
-        a referência junto com a geometria. Trocar o arquivo ou a página exige uma nova calibração.
-        A imagem serve como referência: textos, símbolos e detalhes gráficos não viram objetos 3D
-        automaticamente. Confira o contorno, escala, aberturas, espessura e altura antes de salvar.
-      </p>
-      <div className="model-toolbar">
+    <>
+      <details
+        id="model-reference-panel"
+        className="model-plan-tools"
+        open={initiallyOpen || (!!reference && !calibrated)}
+      >
+        <summary>Usar planta PDF ou imagem como referência</summary>
+        <p>
+          Use uma planta exportada do CAD em PDF ou imagem nítida. Calibre uma distância cotada; as
+          paredes traçadas ou confirmadas são a geometria usada nas vistas 2D e 3D. No 3D, o modelo
+          extruda essas mesmas posições e medidas pela altura do pavimento.
+        </p>
+        <p>
+          Cada revisão pode guardar um arquivo, a página aberta e a escala. Salvar modelo registra
+          a referência junto com a geometria. Trocar o arquivo ou a página exige uma nova calibração.
+          A imagem serve como referência: textos, símbolos e detalhes gráficos não viram objetos 3D
+          automaticamente. Confira o contorno, as aberturas, a espessura e a altura antes de salvar.
+        </p>
+        <div className="model-toolbar">
         <label>
           Arquivo da planta
           <input
@@ -133,17 +137,20 @@ export function ModelReference({
             </button>
           </>
         )}
-      </div>
-      {reference && <p>Referência atual: {reference.file.name} · página {reference.page}</p>}
-      {busy && <p role="status">Abrindo arquivo da planta…</p>}
+        </div>
+        {reference && <p>Referência atual: {reference.file.name} · página {reference.page}</p>}
+        {busy && <p role="status">Abrindo arquivo da planta…</p>}
+        {error && (
+          <p className="ws-alert" role="alert">
+            {error}
+          </p>
+        )}
+      </details>
       {calibrated && !calibrating && (
-        <p role="status">Escala calibrada. A planta está pronta para traçar.</p>
-      )}
-      {error && (
-        <p className="ws-alert" role="alert">
-          {error}
+        <p className="ws-help model-reference-calibrated" role="status">
+          Escala calibrada. A planta está pronta para traçar.
         </p>
       )}
-    </details>
+    </>
   );
 }

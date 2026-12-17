@@ -1,83 +1,118 @@
 package br.com.obra360.infrastructure.persistence.adapter;
 
+import br.com.obra360.application.exception.AtendimentoConflitoException;
+import br.com.obra360.application.exception.AtendimentoLimiteException;
+import br.com.obra360.application.exception.AtendimentoNaoEncontradoException;
+import br.com.obra360.application.model.AtendimentoResumo;
+import br.com.obra360.application.model.CurrentActor;
+import br.com.obra360.application.model.NovaSolicitacaoAtendimento;
+import br.com.obra360.application.model.PaginaAtendimentos;
+import br.com.obra360.application.model.RespostaAtendimento;
 import br.com.obra360.application.port.out.AtendimentoPort;
-import br.com.obra360.application.exception.AtendimentoException;
-import br.com.obra360.application.service.OperacaoService;
+import br.com.obra360.application.port.out.RegistrarAuditoriaOperacionalPort;
 import br.com.obra360.domain.entity.SolicitacaoAtendimentoEntity;
 import br.com.obra360.domain.entity.UsuarioEntity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
-import java.time.OffsetDateTime;
-import java.util.List;
-import lombok.RequiredArgsConstructor;
+import jakarta.persistence.TypedQuery;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import java.time.OffsetDateTime;
+import java.util.List;
 
 @Repository
-@RequiredArgsConstructor
 public class AtendimentoJpaAdapter implements AtendimentoPort {
-    private final EntityManager em;
-    private final OperacaoService operation;
+    private final EntityManager entityManager;
+    private final RegistrarAuditoriaOperacionalPort auditoria;
 
-    @Override @Transactional(readOnly = true)
-    public List<Solicitacao> listar(Long empresaId, Long usuarioId, boolean administrador) {
-        String jpql = "select s from SolicitacaoAtendimentoEntity s where s.empresaId=:empresa"
-            + (administrador ? "" : " and s.usuarioId=:usuario") + " order by s.id desc";
-        var query = em.createQuery(jpql, SolicitacaoAtendimentoEntity.class).setParameter("empresa", empresaId);
-        if (!administrador) query.setParameter("usuario", usuarioId);
-        return query.setMaxResults(200).getResultList().stream().map(AtendimentoJpaAdapter::dados).toList();
+    public AtendimentoJpaAdapter(EntityManager entityManager, RegistrarAuditoriaOperacionalPort auditoria) {
+        this.entityManager = entityManager;
+        this.auditoria = auditoria;
     }
 
-    @Override @Transactional(readOnly = true)
-    public Pagina paginar(Long empresaId, Long usuarioId, boolean administrador, int page, int size,
-            String status, String categoria) {
-        String where = " where s.empresaId=:empresa" + (administrador ? "" : " and s.usuarioId=:usuario")
-            + (status == null ? "" : " and s.status=:status") + (categoria == null ? "" : " and s.categoria=:categoria");
-        var count = em.createQuery("select count(s) from SolicitacaoAtendimentoEntity s" + where, Long.class);
-        var items = em.createQuery("select s from SolicitacaoAtendimentoEntity s" + where + " order by s.id desc", SolicitacaoAtendimentoEntity.class);
-        for (var query : List.of(count, items)) {
-            query.setParameter("empresa", empresaId);
-            if (!administrador) query.setParameter("usuario", usuarioId);
-            if (status != null) query.setParameter("status", status);
-            if (categoria != null) query.setParameter("categoria", categoria);
-        }
-        return new Pagina(items.setFirstResult(page * size).setMaxResults(size).getResultList().stream()
-            .map(AtendimentoJpaAdapter::dados).toList(), count.getSingleResult(), page, size);
+    @Override
+    @Transactional(readOnly = true)
+    public List<AtendimentoResumo> listar(long empresaId, CurrentActor ator) {
+        String jpql = "select s from SolicitacaoAtendimentoEntity s where s.empresaId=:empresa" +
+            (ator.superAdmin() ? "" : " and s.usuarioId=:usuario") + " order by s.id desc";
+        TypedQuery<SolicitacaoAtendimentoEntity> query = entityManager.createQuery(jpql, SolicitacaoAtendimentoEntity.class)
+            .setParameter("empresa", empresaId);
+        if (!ator.superAdmin()) query.setParameter("usuario", ator.userId());
+        return query.setMaxResults(200).getResultList().stream().map(AtendimentoJpaAdapter::resumo).toList();
     }
 
-    @Override @Transactional
-    public Solicitacao abrir(Long empresaId, Long usuarioId, String categoria, String assunto, String descricao) {
-        var usuario = em.find(UsuarioEntity.class, usuarioId, LockModeType.PESSIMISTIC_WRITE);
-        if (usuario == null || !empresaId.equals(usuario.getEmpresaId())) throw notFound();
-        long pendentes = em.createQuery("select count(s) from SolicitacaoAtendimentoEntity s where s.empresaId=:empresa and s.usuarioId=:usuario and s.status<>'CONCLUIDO'", Long.class)
-            .setParameter("empresa", empresaId).setParameter("usuario", usuarioId).getSingleResult();
-        if (pendentes >= 20) throw new AtendimentoException(AtendimentoException.Codigo.CONFLITO,
-            "Você já possui 20 solicitações pendentes.");
-        var row = new SolicitacaoAtendimentoEntity();
-        row.setEmpresaId(empresaId); row.setUsuarioId(usuarioId); row.setCategoria(categoria);
-        row.setAssunto(assunto); row.setDescricao(descricao); row.setStatus("ABERTO");
-        row.setCriadoEm(OffsetDateTime.now()); row.setAtualizadoEm(row.getCriadoEm()); em.persist(row);
-        em.flush(); operation.audit("ABRIR_ATENDIMENTO", "solicitacao_atendimento", row.getId(), usuarioId);
-        return dados(row);
+    @Override
+    @Transactional(readOnly = true)
+    public PaginaAtendimentos buscarPagina(long empresaId, CurrentActor ator, int page, int size,
+        String status, String categoria) {
+        String where = " where s.empresaId=:empresa" + (ator.superAdmin() ? "" : " and s.usuarioId=:usuario") +
+            (status == null ? "" : " and s.status=:status") + (categoria == null ? "" : " and s.categoria=:categoria");
+        TypedQuery<Long> count = entityManager.createQuery("select count(s) from SolicitacaoAtendimentoEntity s" + where, Long.class);
+        TypedQuery<SolicitacaoAtendimentoEntity> rows = entityManager.createQuery(
+            "select s from SolicitacaoAtendimentoEntity s" + where + " order by s.id desc", SolicitacaoAtendimentoEntity.class);
+        bind(count, empresaId, ator, status, categoria);
+        bind(rows, empresaId, ator, status, categoria);
+        List<AtendimentoResumo> items = rows.setFirstResult(page * size).setMaxResults(size).getResultList()
+            .stream().map(AtendimentoJpaAdapter::resumo).toList();
+        return new PaginaAtendimentos(items, count.getSingleResult(), page, size);
     }
 
-    @Override @Transactional
-    public Solicitacao responder(Long empresaId, Long id, Long autorId, long versao, String status, String resposta) {
-        var row = em.find(SolicitacaoAtendimentoEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
-        if (row == null || !empresaId.equals(row.getEmpresaId())) throw notFound();
-        if (row.getVersao() != versao) throw new AtendimentoException(AtendimentoException.Codigo.CONFLITO,
-            "Solicitação alterada. Atualize antes de responder.");
-        row.setStatus(status); row.setResposta(resposta); row.setAtualizadoEm(OffsetDateTime.now());
-        operation.audit("RESPONDER_ATENDIMENTO", "solicitacao_atendimento", row.getId(), autorId);
-        em.flush(); return dados(row);
+    @Override
+    @Transactional
+    public AtendimentoResumo criar(long empresaId, CurrentActor ator, NovaSolicitacaoAtendimento solicitacao) {
+        UsuarioEntity usuario = entityManager.find(UsuarioEntity.class, ator.userId(), LockModeType.PESSIMISTIC_WRITE);
+        if (usuario == null || !empresaIdEquals(usuario, empresaId)) throw new AtendimentoNaoEncontradoException();
+        long pendentes = entityManager.createQuery(
+            "select count(s) from SolicitacaoAtendimentoEntity s where s.usuarioId=:usuario and s.status<>'CONCLUIDO'", Long.class)
+            .setParameter("usuario", ator.userId()).getSingleResult();
+        if (pendentes >= 20) throw new AtendimentoLimiteException("Você já possui 20 solicitações pendentes.");
+
+        OffsetDateTime agora = OffsetDateTime.now();
+        SolicitacaoAtendimentoEntity entity = new SolicitacaoAtendimentoEntity();
+        entity.setEmpresaId(empresaId);
+        entity.setUsuarioId(ator.userId());
+        entity.setCategoria(solicitacao.categoria());
+        entity.setAssunto(solicitacao.assunto().trim());
+        entity.setDescricao(solicitacao.descricao().trim());
+        entity.setStatus("ABERTO");
+        entity.setCriadoEm(agora);
+        entity.setAtualizadoEm(agora);
+        entityManager.persist(entity);
+        entityManager.flush();
+        auditoria.registrar("ABRIR_ATENDIMENTO", "solicitacao_atendimento", entity.getId(), ator.userId());
+        return resumo(entity);
     }
 
-    private static Solicitacao dados(SolicitacaoAtendimentoEntity row) {
-        return new Solicitacao(row.getId(), row.getEmpresaId(), row.getUsuarioId(), row.getCategoria(), row.getAssunto(),
-            row.getDescricao(), row.getStatus(), row.getResposta(), row.getCriadoEm(), row.getAtualizadoEm(), row.getVersao());
+    @Override
+    @Transactional
+    public AtendimentoResumo responder(long empresaId, CurrentActor ator, long solicitacaoId, RespostaAtendimento resposta) {
+        SolicitacaoAtendimentoEntity entity = entityManager.find(SolicitacaoAtendimentoEntity.class,
+            solicitacaoId, LockModeType.PESSIMISTIC_WRITE);
+        if (entity == null || !entity.getEmpresaId().equals(empresaId)) throw new AtendimentoNaoEncontradoException();
+        if (entity.getVersao() != resposta.versao())
+            throw new AtendimentoConflitoException("Solicitação alterada. Atualize antes de responder.");
+        entity.setStatus(resposta.status());
+        entity.setResposta(resposta.resposta().trim());
+        entity.setAtualizadoEm(OffsetDateTime.now());
+        auditoria.registrar("RESPONDER_ATENDIMENTO", "solicitacao_atendimento", entity.getId(), ator.userId());
+        entityManager.flush();
+        return resumo(entity);
     }
 
-    private static AtendimentoException notFound() {
-        return new AtendimentoException(AtendimentoException.Codigo.NAO_ENCONTRADO, "Solicitação não encontrada nesta empresa.");
+    private static void bind(TypedQuery<?> query, long empresaId, CurrentActor ator, String status, String categoria) {
+        query.setParameter("empresa", empresaId);
+        if (!ator.superAdmin()) query.setParameter("usuario", ator.userId());
+        if (status != null) query.setParameter("status", status);
+        if (categoria != null) query.setParameter("categoria", categoria);
+    }
+
+    private static boolean empresaIdEquals(UsuarioEntity usuario, long empresaId) {
+        return usuario.getEmpresaId() != null && usuario.getEmpresaId() == empresaId;
+    }
+
+    private static AtendimentoResumo resumo(SolicitacaoAtendimentoEntity entity) {
+        return new AtendimentoResumo(entity.getId(), entity.getEmpresaId(), entity.getUsuarioId(), entity.getCategoria(),
+            entity.getAssunto(), entity.getDescricao(), entity.getStatus(), entity.getResposta(), entity.getCriadoEm(),
+            entity.getAtualizadoEm(), entity.getVersao());
     }
 }

@@ -28,15 +28,14 @@ import {
   rounded,
   SavedModel,
   validation,
-} from '../domain/bim/modelGeometry';
+} from '../services/modelGeometry';
 import { ModelPlan } from './ModelPlan';
 import { ModelViewport } from './ModelViewport';
 import { ModelDiagnostics } from './ModelDiagnostics';
-import { transformElement } from '../domain/bim/modelTransform';
-import { connectWalls, syncTopology, upgrade, writeWallNodes } from '../domain/bim/planTopology';
+import { transformElement } from '../services/modelTransform';
+import { connectWalls, syncTopology, upgrade, writeWallNodes } from '../services/planTopology';
 import { PlanTools } from './PlanTools';
 import { ModelTimeline } from './ModelTimeline';
-import { modelHistoryApi } from '../services/modelHistoryApi';
 import { ModelPublication } from './ModelPublication';
 import { ModelComparison } from './ModelComparison';
 import { ModelCloudDraft } from './ModelCloudDraft';
@@ -149,7 +148,6 @@ export function ModelEditor({
   const [comparisonSource, setComparisonSource] = useState<ModelDraft | null>(null);
   const [reference, setReference] = useState<OpenPlanReference | null>(null);
   const [referenceChanged, setReferenceChanged] = useState(false);
-  const [autoImportKey, setAutoImportKey] = useState(0);
   const [referenceLoading, setReferenceLoading] = useState(false);
   const [referenceSource, setReferenceSource] = useState<{
     modelId: number;
@@ -276,10 +274,6 @@ export function ModelEditor({
       .then((loaded) => {
         if (controller.signal.aborted) return;
         setReference(loaded);
-        const hasWalls = savedRef.current?.documento.elementos.some(
-          (element) => element.pavimentoId === loaded.floorId && element.tipo === 'PAREDE',
-        );
-        if (!hasWalls) setAutoImportKey((key) => key + 1);
         setFit((n) => n + 1);
       })
       .catch((failure: Error) => {
@@ -433,6 +427,7 @@ export function ModelEditor({
           if (current !== original || current?.id !== m.id || current.versao >= m.versao) return;
           if (dirtyRef.current) {
             setRemoteUpdatePending(true);
+            setNotice('Outro usuário atualizou este modelo. Salve ou descarte sua edição para carregar a nova revisão.');
             return;
           }
         }
@@ -449,18 +444,12 @@ export function ModelEditor({
   useEffect(() => {
     if (!workspaceRevision) return;
     const timer = window.setTimeout(() => {
-      if (dirtyRef.current) {
-        setRemoteUpdatePending(true);
-        setNotice('Outro usuário atualizou este modelo. Salve ou descarte sua edição para carregar a nova revisão.');
-        return;
-      }
-      setRemoteUpdatePending(false);
       const current = savedRef.current;
       if (current) void latestLoadRef.current(current.id, true);
       else setRefresh((value) => value + 1);
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [workspaceRevision, dirty]);
+  }, [workspaceRevision]);
   function switchProject(id: string) {
     if (!discard()) return;
     generation.current++;
@@ -516,8 +505,7 @@ export function ModelEditor({
     });
     setReferenceChanged(true);
     setCalibration(null);
-    setDrawWall(false);
-    setAutoImportKey((key) => key + 1);
+    setDrawWall(true);
     setFit((value) => value + 1);
   }
   function commit(next: ModelDraft) {
@@ -678,15 +666,15 @@ export function ModelEditor({
     }
   }
   async function restore(revision: Revision) {
+    if (!saved || !writable) return;
+    const draftWarning = dirty
+      ? ' As alterações não salvas serão substituídas.'
+      : '';
     if (
-      !saved ||
-      !writable ||
-      !discard() ||
       !window.confirm(
-        `Restaurar a revisão ${revision.numero}? Uma nova revisão será criada, preservando o histórico.`,
+        `Restaurar a revisão ${revision.numero}?${draftWarning} Uma nova revisão será criada, preservando o histórico.`,
       )
-    )
-      return;
+    ) return;
     setBusy(true);
     setError('');
     try {
@@ -1321,7 +1309,7 @@ export function ModelEditor({
         />
       )}
       {comparisonSource && saved && (
-        <ModelComparison history={modelHistoryApi}
+        <ModelComparison
           modelId={saved.id}
           draft={comparisonSource}
           onClose={() => setComparisonSource(null)}
@@ -1543,7 +1531,6 @@ export function ModelEditor({
               onLoad={(image) => {
                 setReference(image);
                 setReferenceChanged(true);
-                setAutoImportKey((key) => key + 1);
                 setView('split');
                 setDrawWall(false);
                 setMeasure(false);
@@ -1570,31 +1557,10 @@ export function ModelEditor({
               reference={floorReference}
               floor={floor}
               scope={`${saved.id}:${saved.revisao}:${floor.id}`}
-              autoImportKey={autoImportKey}
-              existingWallCount={draft.documento.elementos.filter(
-                (element) => element.pavimentoId === floor.id && element.tipo === 'PAREDE',
-              ).length}
               disabled={!writable || referenceLoading || !!calibration}
-              onApply={(walls, replaceExisting = false) => {
+              onApply={(walls) => {
                 if (!draft) return false;
                 const next = copyDraft(draft);
-                if (replaceExisting) {
-                  const existingWallIds = new Set(
-                    next.documento.elementos
-                      .filter(
-                        (element) =>
-                          element.pavimentoId === floor.id && element.tipo === 'PAREDE',
-                      )
-                      .map((wall) => wall.id),
-                  );
-                  next.documento.elementos = next.documento.elementos.filter(
-                    (element) =>
-                      !existingWallIds.has(element.id) &&
-                      !(element.pavimentoId === floor.id &&
-                        !!element.paredeId &&
-                        existingWallIds.has(element.paredeId)),
-                  );
-                }
                 next.documento.elementos.push(...walls);
                 const accepted = commit(next);
                 if (accepted) {
@@ -1602,9 +1568,7 @@ export function ModelEditor({
                   setView('split');
                   setFit((value) => value + 1);
                   setNotice(
-                    replaceExisting
-                      ? `A planta substituiu as paredes e aberturas vinculadas por ${walls.length} elemento(s) no rascunho 3D. Confira medidas e alinhamento antes de salvar.`
-                      : `A planta gerou ${walls.length} parede(s) visíveis em 3D como rascunho. Confira geometria, escala e aberturas antes de salvar a revisão.`,
+                    'Elementos adicionados como rascunho. Confira medidas e aberturas antes de salvar.',
                   );
                 }
                 return accepted;
@@ -1794,6 +1758,27 @@ export function ModelEditor({
                   selected={selected}
                   onSelect={select}
                   fit={fit}
+                  emptyState={
+                    floorElements.length === 0
+                      ? floorReference
+                        ? floorReference.calibrated
+                          ? 'A planta está carregada como referência. Gere sugestões de paredes e confirme-as para criar a geometria do pavimento.'
+                          : 'A planta está carregada como referência. Calibre uma distância real e depois gere sugestões de paredes.'
+                        : 'Desenhe paredes na planta 2D ou carregue uma planta PDF/imagem para começar.'
+                      : undefined
+                  }
+                  onOpenPlanConversion={
+                    floorElements.length === 0 && floorReference
+                      ? () => {
+                          const targetId = floorReference.calibrated
+                            ? 'wall-recognition-panel'
+                            : 'model-reference-panel';
+                          const target = document.getElementById(targetId);
+                          if (target instanceof HTMLDetailsElement) target.open = true;
+                          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      : undefined
+                  }
                   writable={writable}
                   snap={snap}
                   onTransform={(id, change) => {
@@ -2032,7 +2017,7 @@ export function ModelEditor({
             <button className="ws-secondary" onClick={() => setTimeline((value) => !value)}>
               {timeline ? 'Fechar timelapse' : 'Abrir timelapse'}
             </button>
-            {timeline && <ModelTimeline history={modelHistoryApi} key={saved.id} modelId={saved.id} last={saved.revisao} />}
+            {timeline && <ModelTimeline key={saved.id} modelId={saved.id} last={saved.revisao} />}
             {revisions.map((r) => (
               <div key={r.id}>
                 <span>

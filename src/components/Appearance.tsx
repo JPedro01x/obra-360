@@ -11,12 +11,16 @@ const AppearanceContext = createContext<AppearanceState>({
   setPreference: () => {},
 });
 const storageKey = 'obra360_appearance';
+const legacyStorageKey = 'obra360_theme';
+function readPreference(value: string | null): Preference | null {
+  return value === 'light' || value === 'dark' || value === 'system' ? value : null;
+}
 export const useAppearance = () => useContext(AppearanceContext);
 export function AppearanceProvider({ children }: { children: React.ReactNode }) {
   const [preference, setValue] = useState<Preference>(() => {
     try {
-      const v = localStorage.getItem(storageKey);
-      return v === 'light' || v === 'system' ? v : 'dark';
+      const v = readPreference(localStorage.getItem(storageKey)) ?? readPreference(localStorage.getItem(legacyStorageKey));
+      return v ?? 'dark';
     } catch {
       return 'dark';
     }
@@ -32,10 +36,8 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
   }, []);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
-      if (event.key === storageKey)
-        setValue(
-          event.newValue === 'light' || event.newValue === 'system' ? event.newValue : 'dark',
-        );
+      if (event.key !== storageKey && event.key !== legacyStorageKey) return;
+      setValue(readPreference(event.newValue) ?? 'dark');
     };
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
@@ -49,6 +51,7 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
     setValue(value);
     try {
       localStorage.setItem(storageKey, value);
+      localStorage.setItem(legacyStorageKey, value === 'system' ? resolved : value);
     } catch {
       /* The preference still applies when browser storage is unavailable. */
     }

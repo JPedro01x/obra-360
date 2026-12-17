@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RoleId, UserRole, ThemeMode, AuthUser, Company } from '../types';
 import { USER_ROLES } from '../data/mockData';
+import { BrandMark } from './BrandMark';
 import { 
   Box, LayoutDashboard, Package, History, UserCheck, 
   ShieldCheck, KeyRound, ShoppingCart, Building, ShieldAlert, FileText, 
@@ -15,6 +16,8 @@ interface SidebarNavProps {
   theme: ThemeMode;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
+  mobileOpen: boolean;
+  onMobileClose: () => void;
   canSee3dTab: boolean;
   canSeeDashboardTab: boolean;
   canSeeProjetosTab: boolean;
@@ -39,6 +42,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   theme,
   isCollapsed,
   onToggleCollapse,
+  mobileOpen,
+  onMobileClose,
   canSee3dTab,
   canSeeDashboardTab,
   canSeeProjetosTab,
@@ -96,7 +101,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   ];
 
   return (
-    <aside className={`sticky top-0 h-screen z-30 flex flex-col border-r transition-all duration-300 backdrop-blur-2xl ${
+    <aside id="legacy-main-navigation" data-testid="legacy-sidebar" data-mobile-open={mobileOpen} className={`legacy-sidebar sticky top-0 h-screen z-30 flex flex-col border-r transition-all duration-300 backdrop-blur-2xl ${
       isCollapsed ? 'w-20' : 'w-72'
     } ${
       isDark 
@@ -107,9 +112,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
       {/* Brand Header */}
       <div className="p-4 border-b border-zinc-500/15 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 overflow-hidden">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-orange-600 via-orange-500 to-amber-400 flex items-center justify-center shadow-lg shadow-orange-500/30 font-black text-xl text-white tracking-wider shrink-0 ring-2 ring-orange-500/20">
-            360
-          </div>
+          <BrandMark className="w-10 h-10 rounded-2xl shadow-lg shadow-black/20" />
           {!isCollapsed && (
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
@@ -170,6 +173,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
                     onClick={() => {
                       console.log('[SidebarNav] Clicked tab:', item.id);
                       setActiveTab(item.id);
+                      onMobileClose();
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-xs font-bold transition-all group relative ${
                       isActive

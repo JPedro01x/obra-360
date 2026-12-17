@@ -44,4 +44,3 @@ class ProductionProfileDocumentationIntegrationTest {
         return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 }
-

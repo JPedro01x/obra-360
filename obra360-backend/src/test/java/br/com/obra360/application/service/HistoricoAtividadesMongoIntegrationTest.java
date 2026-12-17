@@ -1,5 +1,11 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.infrastructure.persistence.audit.AuditMongoStore;
+import br.com.obra360.infrastructure.persistence.audit.AuditSynchronizationJob;
+import br.com.obra360.infrastructure.persistence.audit.HistoricoAtividadesAdapter;
+import br.com.obra360.application.model.WorkspaceAuditFilter;
+import br.com.obra360.application.model.WorkspaceAuditActivity;
+
 import br.com.obra360.domain.entity.LogAuditoriaEntity;
 import br.com.obra360.domain.repository.LogAuditoriaRepository;
 import com.mongodb.client.MongoClients;
@@ -30,21 +36,23 @@ class HistoricoAtividadesMongoIntegrationTest {
             .acao("PUBLICAR_PLANTA").entidadeAfetada("modelo_obra").dataHora(time).build();
         when(repository.findByProjetadoMongodbFalseAndEmpresaIdIsNotNullOrderById(PageRequest.of(0, 250)))
             .thenReturn(List.of(stock, otherTenant));
-        var service = new HistoricoAtividadesService(mock(EntityManager.class), repository, uri, database);
+        var store = new AuditMongoStore(uri, database);
+        var service = new HistoricoAtividadesAdapter(mock(EntityManager.class), store);
+        var synchronization = new AuditSynchronizationJob(repository, store);
         try (var client = MongoClients.create(uri)) {
             var mongo = client.getDatabase(database);
             try {
-                service.synchronize();
-                service.synchronize();
+                synchronization.synchronize();
+                synchronization.synchronize();
                 verify(repository, times(2)).marcarProjetados(List.of(1L, 2L));
-                var result = service.list(11L, new HistoricoAtividadesService.Filter(
+                var result = service.listar(11L, new WorkspaceAuditFilter(
                     null, "MOVIMENTAR_ENTRADA", time.minusSeconds(1), time.plusSeconds(1)), 0, 25);
-                assertThat(result.get("total")).isEqualTo(1L);
-                assertThat(result.get("items")).isEqualTo(List.of(new HistoricoAtividadesService.Activity(
+                assertThat(result.total()).isEqualTo(1L);
+                assertThat(result.items()).isEqualTo(List.of(new WorkspaceAuditActivity(
                     1L, null, "Sistema", "MOVIMENTAR_ENTRADA", "movimentacao_estoque", 101L,
                     time.toInstant(), "Quantidade 3")));
-                var all = new HistoricoAtividadesService.Filter(null, null, null, null);
-                assertThat(service.list(11L, all, 0, 25).get("total")).isEqualTo(1L);
+                var all = new WorkspaceAuditFilter(null, null, null, null);
+                assertThat(service.listar(11L, all, 0, 25).total()).isEqualTo(1L);
                 var collection = mongo.getCollection("historico_atividades");
                 assertThat(collection.countDocuments()).isEqualTo(2L);
                 assertThat(collection.find().first().toJson()).doesNotContain("token", "privado");
@@ -52,7 +60,7 @@ class HistoricoAtividadesMongoIntegrationTest {
                 mongo.drop();
             }
         } finally {
-            service.close();
+            store.close();
         }
     }
 }

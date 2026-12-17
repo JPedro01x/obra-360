@@ -1,6 +1,5 @@
-import { API_BASE_URL, DEMO_MODE } from './http';
+import { API_BASE_URL, DEMO_MODE, refreshAccessToken } from './http';
 import { parseWorkspaceSseFrames } from './realtimeSse';
-import { clearAccessToken, getAccessToken } from './authToken';
 
 export type WorkspaceChange = {
   id: string;
@@ -44,7 +43,7 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 function dispatchSessionExpired() {
-  clearAccessToken();
+  sessionStorage.removeItem('obra360_access_token');
   window.dispatchEvent(new Event('obra360:session-expired'));
 }
 
@@ -82,7 +81,7 @@ export async function connectWorkspaceRealtime(signal: AbortSignal): Promise<voi
   let attempt = 0;
   let connectedOnce = false;
   while (!signal.aborted) {
-    const token = getAccessToken();
+    const token = sessionStorage.getItem('obra360_access_token');
     if (!token) return;
     try {
       const response = await fetch(`${API_BASE_URL}/v1/workspace/eventos`, {
@@ -91,10 +90,14 @@ export async function connectWorkspaceRealtime(signal: AbortSignal): Promise<voi
         signal,
       });
       if (response.status === 401) {
-        dispatchSessionExpired();
-        return;
+        const renewed = await refreshAccessToken();
+        if (!renewed) {
+          dispatchSessionExpired();
+          return;
+        }
+        attempt = 0;
+        continue;
       }
-      if (response.status === 403) return;
       if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream'))
         throw new Error(`Stream de atualização indisponível (${response.status}).`);
 
@@ -104,6 +107,9 @@ export async function connectWorkspaceRealtime(signal: AbortSignal): Promise<voi
       await readStream(response, signal);
     } catch {
       if (signal.aborted) return;
+      // Keep active views current even when a proxy or temporary outage prevents
+      // the stream from staying open. The next retry still uses the bounded backoff.
+      emitResync();
     }
     if (!signal.aborted) {
       attempt++;

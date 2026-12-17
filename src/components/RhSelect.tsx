@@ -1,48 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import type { HrOption, HrOptionsPort } from '../application/hr/HrOptionsPort';
+import { ApiError, requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
+type Option = { id: number; nome: string };
+const api = <T,>(path: string, options?: RequestInit) =>
+  requestApi<T>(`/v1/workspace/rh${path}`, options);
 export function RhSelect({
   field,
   value,
   onChange,
   disabled = false,
   context,
-  lookup,
-  onCreateOption,
 }: {
   field: { name: string; label: string; source?: string; optional?: boolean };
   value: string;
-  onChange: (value: string, option?: HrOption) => void;
+  onChange: (value: string) => void;
   disabled?: boolean;
-  lookup: HrOptionsPort;
   context?: { param: string; value: string; label: string };
-  onCreateOption?: (name: string, contextValue: string) => Promise<HrOption>;
 }) {
   const workspaceRevision = useWorkspaceRefresh();
-  const [options, setOptions] = useState<HrOption[]>([]);
+  const [options, setOptions] = useState<Option[]>([]);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [newOptionName, setNewOptionName] = useState('');
-  const [creating, setCreating] = useState(false);
   const waiting = !!context && !context.value;
-  async function createOption() {
-    const name = newOptionName.trim();
-    if (!onCreateOption || !context?.value || !name || creating) return;
-    setCreating(true);
-    setError('');
-    try {
-      const created = await onCreateOption(name, context.value);
-      setOptions((current) => [...current.filter((option) => option.id !== created.id), created]);
-      setQuery('');
-      setNewOptionName('');
-      onChange(String(created.id), created);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível cadastrar a opção.');
-    } finally {
-      setCreating(false);
-    }
-  }
   useEffect(() => {
     const c = new AbortController();
     setOptions([]);
@@ -52,28 +32,49 @@ export function RhSelect({
       return () => c.abort();
     }
     setLoading(true);
-    const timer = setTimeout(
-      () =>
-        lookup.list(field.source, query, context, c.signal)
-          .then((value) => {
-            if (!c.signal.aborted) {
-              setOptions(value);
-              setError('');
-            }
-          })
-          .catch((e) => {
-            if (!c.signal.aborted) setError(e.message);
-          })
-          .finally(() => {
-            if (!c.signal.aborted) setLoading(false);
-          }),
-      query ? 250 : 0,
-    );
+    const timer = setTimeout(async () => {
+      try {
+        let value: Option[];
+        if (field.source === 'cargos' && context?.value) {
+          const filter = `q=${encodeURIComponent(query)}&departamentoId=${encodeURIComponent(context.value)}`;
+          try {
+            value = await api<Option[]>(`/opcoes/cargos?${filter}`, { signal: c.signal });
+          } catch (cause) {
+            if (!(cause instanceof ApiError) || cause.status !== 404) throw cause;
+            const structure = await api<{ items: Array<{
+              id: number;
+              nome: string;
+              tipo: string;
+              departamentoId: number | null;
+              ativo: boolean;
+            }> }>(`/registros/estrutura?page=0&size=100&q=${encodeURIComponent(query)}`, {
+              signal: c.signal,
+            });
+            value = structure.items
+              .filter((item) => item.tipo === 'CARGO' && item.ativo && String(item.departamentoId) === context.value)
+              .map(({ id, nome }) => ({ id, nome }));
+          }
+        } else {
+          value = await api<Option[]>(
+            `/opcoes/${field.source}?q=${encodeURIComponent(query)}${context?.value ? `&${context.param}=${encodeURIComponent(context.value)}` : ''}`,
+            { signal: c.signal },
+          );
+        }
+        if (!c.signal.aborted) {
+          setOptions(value);
+          setError('');
+        }
+      } catch (cause) {
+        if (!c.signal.aborted) setError((cause as Error).message);
+      } finally {
+        if (!c.signal.aborted) setLoading(false);
+      }
+    }, query ? 250 : 0);
     return () => {
       clearTimeout(timer);
       c.abort();
     };
-  }, [lookup, field.source, query, context?.param, context?.value, waiting, workspaceRevision]);
+  }, [field.source, query, context?.param, context?.value, waiting, workspaceRevision]);
   return (
     <div className="rh-select">
       <input
@@ -89,7 +90,7 @@ export function RhSelect({
         required={!field.optional}
         value={value}
         disabled={disabled || waiting || loading || !!error}
-        onChange={(e) => onChange(e.target.value, options.find((option) => String(option.id) === e.target.value))}
+        onChange={(e) => onChange(e.target.value)}
       >
         <option value="">{field.optional ? 'Sem vínculo' : 'Selecione…'}</option>
         {value && !options.some((o) => String(o.id) === value) && (
@@ -103,39 +104,9 @@ export function RhSelect({
       </select>
       {waiting && <small>Selecione primeiro o {context?.label}.</small>}
       {!waiting && !loading && !error && !options.length && (
-        <small>
-          {onCreateOption
-            ? `Nenhum cargo ativo para este ${context?.label || 'departamento'}. Cadastre abaixo.`
-            : 'Nenhum cadastro encontrado para esta seleção.'}
-        </small>
+        <small>Nenhum cadastro encontrado para esta seleção.</small>
       )}
       {error && <small role="alert">{error}</small>}
-      {onCreateOption && (
-        <div className="rh-select-create">
-          <input
-            aria-label={`Nova opção: ${field.label}`}
-            placeholder="Cadastrar nova função/cargo"
-            maxLength={150}
-            value={newOptionName}
-            disabled={disabled || waiting || creating}
-            onChange={(event) => setNewOptionName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void createOption();
-              }
-            }}
-          />
-          <button
-            className="ws-secondary"
-            type="button"
-            disabled={disabled || waiting || creating || !newOptionName.trim()}
-            onClick={() => void createOption()}
-          >
-            {creating ? 'Cadastrando…' : 'Adicionar cargo'}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

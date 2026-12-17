@@ -30,11 +30,20 @@ public class JwtService {
         session.setId(java.util.UUID.randomUUID().toString());
         session.setUsuarioId(user.getId());session.setVersaoCredencial(user.getVersaoCredencial());
         session.setCriadoEm(java.time.OffsetDateTime.now());
-        session.setExpiraEm(java.time.OffsetDateTime.ofInstant(new Date(now.getTime()+expirationMs).toInstant(),java.time.ZoneOffset.UTC));
+        session.setExpiraEm(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).plusDays(30));
         em.persist(session);
         return Jwts.builder().setId(session.getId()).setSubject(user.getId().toString()).setIssuer("obra360")
             .claim("versao",user.getVersaoCredencial()).setIssuedAt(now).setExpiration(new Date(now.getTime() + expirationMs))
             .signWith(key).compact();
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public String renew(UsuarioEntity user, br.com.obra360.domain.entity.SessaoEntity session) {
+        long nowMs=System.currentTimeMillis();
+        Date now=new Date(nowMs), expires=new Date(nowMs+expirationMs);
+        session.setExpiraEm(java.time.OffsetDateTime.ofInstant(expires.toInstant(),java.time.ZoneOffset.UTC).plusDays(30));
+        return Jwts.builder().setId(session.getId()).setSubject(user.getId().toString()).setIssuer("obra360")
+            .claim("versao",user.getVersaoCredencial()).setIssuedAt(now).setExpiration(expires).signWith(key).compact();
     }
 
     public String sessionId(String token) {

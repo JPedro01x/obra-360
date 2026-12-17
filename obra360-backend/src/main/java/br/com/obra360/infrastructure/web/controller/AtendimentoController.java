@@ -1,13 +1,13 @@
 package br.com.obra360.infrastructure.web.controller;
 
-import br.com.obra360.application.port.out.AtendimentoPort;
 import br.com.obra360.application.usecase.GerenciarAtendimento;
-import br.com.obra360.infrastructure.security.TenantContext;
+import br.com.obra360.infrastructure.web.dto.AtendimentoPageResponse;
+import br.com.obra360.infrastructure.web.dto.AtendimentoResponse;
+import br.com.obra360.infrastructure.web.dto.NovaSolicitacaoAtendimentoRequest;
+import br.com.obra360.infrastructure.web.dto.RespostaAtendimentoRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.HttpStatus;
 import java.util.List;
@@ -16,23 +16,21 @@ import java.util.List;
 @RequiredArgsConstructor @PreAuthorize("isAuthenticated()")
 public class AtendimentoController {
     private final GerenciarAtendimento service;
-    @GetMapping public List<AtendimentoPort.Solicitacao> list(Authentication a) { return service.listar(empresa(), usuario(a), admin(a)); }
-    @GetMapping("/pagina") public AtendimentoPort.Pagina page(Authentication a,
+    @GetMapping public List<AtendimentoResponse> list() {
+        return service.listar().stream().map(AtendimentoResponse::from).toList();
+    }
+    @GetMapping("/pagina") public AtendimentoPageResponse page(
         @RequestParam(defaultValue="0") int page, @RequestParam(defaultValue="20") int size,
         @RequestParam(required=false) String status, @RequestParam(required=false) String categoria) {
-        return service.paginar(empresa(), usuario(a), admin(a), page, size, status, categoria);
+        var result = service.listarPagina(page,size,status,categoria);
+        return AtendimentoPageResponse.from(result.items(), result.total(), result.page(), result.size());
     }
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
-    public AtendimentoPort.Solicitacao create(@Valid @RequestBody NovaSolicitacao r,Authentication a) {
-        return service.abrir(empresa(), usuario(a), r.categoria(), r.assunto(), r.descricao());
+    public AtendimentoResponse create(@Valid @RequestBody NovaSolicitacaoAtendimentoRequest r) {
+        return AtendimentoResponse.from(service.criar(r.toApplicationModel()));
     }
     @PatchMapping("/{id}") @PreAuthorize("hasRole('SUPER_ADMIN')")
-    public AtendimentoPort.Solicitacao update(@PathVariable Long id,@Valid @RequestBody Resposta r,Authentication a) {
-        return service.responder(empresa(), id, usuario(a), r.versao(), r.status(), r.resposta());
+    public AtendimentoResponse update(@PathVariable Long id,@Valid @RequestBody RespostaAtendimentoRequest r) {
+        return AtendimentoResponse.from(service.responder(id,r.toApplicationModel()));
     }
-    private static Long empresa() { return TenantContext.getCurrentTenant(); }
-    private static Long usuario(Authentication a) { return Long.valueOf(a.getName()); }
-    private static boolean admin(Authentication a) { return a.getAuthorities().stream().anyMatch(r -> r.getAuthority().equals("ROLE_SUPER_ADMIN")); }
-    public record NovaSolicitacao(@NotBlank String categoria,@NotBlank @Size(max=150) String assunto,@NotBlank @Size(max=4000) String descricao) {}
-    public record Resposta(@NotBlank String status,@NotBlank @Size(max=4000) String resposta,@Min(0) long versao) {}
 }

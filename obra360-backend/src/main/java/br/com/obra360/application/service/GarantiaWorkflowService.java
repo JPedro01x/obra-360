@@ -1,5 +1,6 @@
 package br.com.obra360.application.service;
 
+import br.com.obra360.application.usecase.NotificacaoService;
 import br.com.obra360.domain.entity.*;
 import br.com.obra360.infrastructure.security.TenantContext;
 import jakarta.persistence.*;

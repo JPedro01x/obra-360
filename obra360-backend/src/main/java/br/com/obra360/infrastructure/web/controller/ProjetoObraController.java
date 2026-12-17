@@ -1,7 +1,10 @@
 package br.com.obra360.infrastructure.web.controller;
 
-import br.com.obra360.domain.entity.ProjetoObraEntity;
-import br.com.obra360.domain.repository.ProjetoObraRepository;
+import br.com.obra360.application.model.ProjetoObra;
+import br.com.obra360.application.usecase.BuscarProjetoObra;
+import br.com.obra360.application.usecase.CadastrarProjetoObra;
+import br.com.obra360.application.usecase.ListarProjetosObra;
+import br.com.obra360.application.usecase.ListarProjetosObraPorEmpresa;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -17,28 +20,31 @@ import java.util.List;
 @PreAuthorize("denyAll()")
 public class ProjetoObraController {
 
-    private final ProjetoObraRepository projetoObraRepository;
+    private final ListarProjetosObra listarProjetosObra;
+    private final ListarProjetosObraPorEmpresa listarProjetosObraPorEmpresa;
+    private final BuscarProjetoObra buscarProjetoObra;
+    private final CadastrarProjetoObra cadastrarProjetoObra;
 
     @GetMapping
-    public ResponseEntity<List<ProjetoObraEntity>> listarTodos() {
-        return ResponseEntity.ok(projetoObraRepository.findAll());
+    public ResponseEntity<List<ProjetoObra>> listarTodos() {
+        return ResponseEntity.ok(listarProjetosObra.executar());
     }
 
     @GetMapping("/empresa/{empresaId}")
-    public ResponseEntity<List<ProjetoObraEntity>> listarPorEmpresa(@PathVariable Long empresaId) {
-        return ResponseEntity.ok(projetoObraRepository.findByEmpresaId(empresaId));
+    public ResponseEntity<List<ProjetoObra>> listarPorEmpresa(@PathVariable Long empresaId) {
+        return ResponseEntity.ok(listarProjetosObraPorEmpresa.executar(empresaId));
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ProjetoObraEntity> buscarPorId(@PathVariable Long id) {
-        return projetoObraRepository.findById(id)
+    public ResponseEntity<ProjetoObra> buscarPorId(@PathVariable Long id) {
+        return buscarProjetoObra.executar(id)
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
 
     @PostMapping
-    public ResponseEntity<ProjetoObraEntity> cadastrar(@Valid @RequestBody ProjetoObraEntity projeto) {
-        ProjetoObraEntity salvo = projetoObraRepository.save(projeto);
+    public ResponseEntity<ProjetoObra> cadastrar(@Valid @RequestBody ProjetoObra projeto) {
+        ProjetoObra salvo = cadastrarProjetoObra.executar(projeto);
         return ResponseEntity.status(HttpStatus.CREATED).body(salvo);
     }
 }

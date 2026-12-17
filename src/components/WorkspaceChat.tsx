@@ -1,13 +1,23 @@
 import React, { FormEvent, useEffect, useState } from 'react';
 import { MessageCircle, RefreshCw, Send } from 'lucide-react';
-import type { ChatContact, ChatMessage, ChatPort } from '../application/chat/ChatPort';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 
-export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; chat: ChatPort }) {
+type Contact = { id: number; nome: string; perfil: string };
+type Message = {
+  id: number;
+  remetenteId: number;
+  destinatarioId: number;
+  conteudo: string;
+  lida: boolean;
+  enviadaEm: string;
+};
+
+export function WorkspaceChat({ currentUserId }: { currentUserId: number }) {
   const workspaceRevision = useWorkspaceRefresh();
-  const [contacts, setContacts] = useState<ChatContact[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -15,7 +25,7 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
 
   useEffect(() => {
     const controller = new AbortController();
-    chat.contacts(controller.signal)
+    requestApi<Contact[]>('/v1/workspace/chat/contatos', { signal: controller.signal })
       .then((rows) => {
         setContacts(rows);
         setSelected((current) => current ?? rows[0]?.id ?? null);
@@ -24,7 +34,7 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
         if (!controller.signal.aborted) setError((e as Error).message);
       });
     return () => controller.abort();
-  }, [chat, workspaceRevision]);
+  }, [workspaceRevision]);
 
   useEffect(() => {
     if (selected === null) {
@@ -34,11 +44,13 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
     const controller = new AbortController();
     setBusy(true);
     setError('');
-    chat.messages(selected, controller.signal)
+    requestApi<Message[]>(`/v1/workspace/chat/mensagens?usuarioId=${selected}`, {
+      signal: controller.signal,
+    })
       .then(async (rows) => {
         if (controller.signal.aborted) return;
         setMessages(rows);
-        await chat.markRead(selected, controller.signal);
+        await requestApi(`/v1/workspace/chat/conversas/${selected}/lidas`, { method: 'PATCH' });
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError((e as Error).message);
@@ -47,7 +59,7 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [chat, selected, refresh, workspaceRevision]);
+  }, [selected, refresh, workspaceRevision]);
 
   // SSE keeps updates immediate; this small, foreground-only poll is the recovery
   // path for proxies or browsers that silently drop a long-lived stream.
@@ -59,7 +71,10 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
       if (inFlight || document.visibilityState === 'hidden') return;
       inFlight = true;
       try {
-        const rows = await chat.messages(selected, controller.signal);
+        const rows = await requestApi<Message[]>(
+          `/v1/workspace/chat/mensagens?usuarioId=${selected}`,
+          { signal: controller.signal },
+        );
         if (controller.signal.aborted) return;
         setMessages((current) => {
           const unchanged = current.length === rows.length && current.every((message, index) => {
@@ -69,7 +84,10 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
           return unchanged ? current : rows;
         });
         if (rows.some((message) => message.destinatarioId === currentUserId && !message.lida)) {
-          await chat.markRead(selected, controller.signal);
+          await requestApi(`/v1/workspace/chat/conversas/${selected}/lidas`, {
+            method: 'PATCH',
+            signal: controller.signal,
+          });
         }
       } catch {
         // Keep the last conversation visible; SSE reconnect and the next poll retry.
@@ -86,7 +104,7 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
       window.removeEventListener('focus', syncConversation);
       controller.abort();
     };
-  }, [chat, selected, currentUserId]);
+  }, [selected, currentUserId]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -94,7 +112,10 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
     setBusy(true);
     setError('');
     try {
-      await chat.send(selected, draft);
+      await requestApi<Message>('/v1/workspace/chat/mensagens', {
+        method: 'POST',
+        body: JSON.stringify({ destinatarioId: selected, conteudo: draft }),
+      });
       setDraft('');
       setRefresh((value) => value + 1);
     } catch (e) {
@@ -149,4 +170,3 @@ export function WorkspaceChat({ currentUserId, chat }: { currentUserId: number; 
     </section>
   );
 }
-

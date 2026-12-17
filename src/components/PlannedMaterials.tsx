@@ -1,26 +1,30 @@
 import { useEffect, useState } from 'react';
-import type { MaterialStore, PlannedMaterial, PlannedMaterialsPort } from '../application/materials/PlannedMaterialsPort';
+import { requestApi } from '../services/http';
 
-export function PlannedMaterials({ projectId, items, canManage, onSaved, materials }: {
-  projectId: number; items: PlannedMaterial[]; canManage: boolean; onSaved: () => void; materials: PlannedMaterialsPort;
+export type PlannedMaterial = { id: number; nome: string; quantidade: number; unidade: string };
+type Store = { nome: string; endereco: string; mapa: string };
+
+export function PlannedMaterials({ projectId, items, canManage, onSaved }: {
+  projectId: number; items: PlannedMaterial[]; canManage: boolean; onSaved: () => void;
 }) {
   const [area, setArea] = useState('');
   const [region, setRegion] = useState('');
   const [cepError, setCepError] = useState('');
   const [priceSearch, setPriceSearch] = useState('');
-  const [searchResult, setSearchResult] = useState<{ material: string; stores: MaterialStore[] }>();
+  const [searchResult, setSearchResult] = useState<{ material: string; stores: Store[] }>();
   const [mapsFallback, setMapsFallback] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<PlannedMaterial>();
+  const path = `/v1/workspace/projetos/${projectId}/configuracao/materiais`;
   useEffect(() => {
     if (!/^[0-9]{5}-?[0-9]{3}$/.test(area)) return;
     const controller = new AbortController();
-    materials.region(projectId, area, controller.signal)
+    requestApi<{ localidade: string }>(`/v1/workspace/projetos/${projectId}/configuracao/cep/${area}`, { signal: controller.signal })
       .then(({ localidade }) => { if (!controller.signal.aborted) setRegion(localidade); })
       .catch((cause) => { if (!controller.signal.aborted) setCepError(cause.message); });
     return () => controller.abort();
-  }, [area, materials, projectId]);
+  }, [area, projectId]);
 
   async function search(item: PlannedMaterial) {
     const query = encodeURIComponent(`${item.nome} ${item.unidade} ${region}`);
@@ -30,7 +34,9 @@ export function PlannedMaterials({ projectId, items, canManage, onSaved, materia
     setMapsFallback('');
     setBusy(true);
     try {
-      const stores = await materials.stores(projectId, item.id, area);
+      const stores = await requestApi<Store[]>(`${path}/${item.id}/lojas`, {
+        method: 'POST', body: JSON.stringify({ localidade: region }),
+      });
       setSearchResult({ material: item.nome, stores });
     } catch (cause) {
       setError((cause as Error).message);
@@ -48,11 +54,9 @@ export function PlannedMaterials({ projectId, items, canManage, onSaved, materia
       const data = new FormData(form);
       setBusy(true); setError('');
       try {
-        await materials.save(projectId, {
-          nome: String(data.get('nome')).trim(),
-          quantidade: Number(data.get('quantidade')),
-          unidade: String(data.get('unidade')).trim(),
-        }, editing?.id);
+        await requestApi(editing ? `${path}/${editing.id}` : path, { method: editing ? 'PUT' : 'POST', body: JSON.stringify({
+          nome: String(data.get('nome')).trim(), quantidade: Number(data.get('quantidade')), unidade: String(data.get('unidade')).trim(),
+        }) });
         form.reset();
         setEditing(undefined);
         onSaved();
@@ -88,7 +92,7 @@ export function PlannedMaterials({ projectId, items, canManage, onSaved, materia
       <strong>Lojas para {searchResult.material}</strong>
       <p className="ws-help">Resultados do Google Maps. Confirme preço e disponibilidade com a loja.</p>
       {searchResult.stores.length ? <ul>{searchResult.stores.map((store) => <li key={store.mapa}>
-        <a href={store.mapa} target="_blank" rel="noreferrer">{store.nome}</a> · {store.endereco} · {store.distanciaKm.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km do CEP
+        <a href={store.mapa} target="_blank" rel="noreferrer">{store.nome}</a> · {store.endereco}
       </li>)}</ul> : <p>Nenhuma loja encontrada para essa busca.</p>}
     </section>}
   </div>;

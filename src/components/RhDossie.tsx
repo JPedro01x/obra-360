@@ -1,10 +1,37 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, FileLock2, RefreshCw, Upload } from 'lucide-react';
-import type { DossierMode, DossierPort, History, PrivateDocument, Snapshot } from '../application/hr/DossierPort';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import { RhSelect } from './RhSelect';
-import type { HrOptionsPort } from '../application/hr/HrOptionsPort';
 
+type PrivateDocument = {
+  id: number;
+  funcionarioId: number;
+  titulo: string;
+  categoria: string;
+  nomeArquivo: string;
+  numeroVersao: number;
+  grupo: string;
+  tamanho: number;
+  sha256: string;
+  dataValidade: string | null;
+  arquivado: boolean;
+  versao: number;
+  criadoEm: string;
+};
+type Snapshot = Record<string, string | number | null>;
+type History = {
+  id: number;
+  funcionarioId: number;
+  responsavel: string;
+  tipo: string;
+  motivo: string;
+  dataReferencia: string;
+  registradoEm: string;
+  camposAlterados: string[];
+  anterior: Snapshot | null;
+  atual: Snapshot;
+};
 const categories = [
   'ADMISSAO',
   'CONTRATO',
@@ -14,6 +41,8 @@ const categories = [
   'DESLIGAMENTO',
   'OUTRO',
 ];
+const api = <T,>(path: string, options?: RequestInit) =>
+  requestApi<T>(`/v1/workspace/rh${path}`, options, 45000);
 const labels: Record<string, string> = {
   nome: 'Nome',
   matricula: 'Matrícula',
@@ -59,7 +88,7 @@ function value(snapshot: Snapshot | null, key: string) {
   return String(v).replace(/_/g, ' ');
 }
 
-export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier: DossierPort; lookup: HrOptionsPort }) {
+export function RhDossie({ mode }: { mode: 'documentos' | 'historico' }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [employee, setEmployee] = useState('');
   const [archived, setArchived] = useState(false);
@@ -82,7 +111,10 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    dossier.list({ mode, page, employee, archived }, controller.signal)
+    api<{ items: PrivateDocument[] | History[]; total: number }>(
+      `/${mode}?page=${page}&size=25${employee ? `&funcionarioId=${employee}` : ''}${mode === 'documentos' ? `&incluirArquivados=${archived}` : ''}`,
+      { signal: controller.signal },
+    )
       .then((result) => {
         if (!controller.signal.aborted) {
           if (mode === 'documentos') setDocuments(result.items as PrivateDocument[]);
@@ -102,14 +134,14 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [dossier, mode, employee, page, archived, revision, workspaceRevision]);
+  }, [mode, employee, page, archived, revision, workspaceRevision]);
   useEffect(() => {
     const c = new AbortController();
-    dossier.employees(c.signal)
-      .then((names) => { if (!c.signal.aborted) setNames(names); })
+    api<{ id: number; nome: string }[]>('/opcoes/funcionarios', { signal: c.signal })
+      .then(setNames)
       .catch(() => {});
     return () => c.abort();
-  }, [dossier, revision, workspaceRevision]);
+  }, [revision, workspaceRevision]);
   function openUpload(doc: PrivateDocument | null) {
     setPrevious(doc);
     setUploadEmployee(doc ? String(doc.funcionarioId) : employee);
@@ -133,14 +165,14 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
       if (!(file instanceof File) || !file.size || file.size > 20 * 1024 * 1024)
         throw new Error('Escolha um arquivo PDF, PNG ou JPEG de até 20 MB.');
       if (!uploadEmployee) throw new Error('Selecione o funcionário.');
-      const dataValidade = data.get('dataValidade');
-      await dossier.upload({
-        funcionarioId: uploadEmployee, arquivo: file,
-        titulo: previous?.titulo ?? String(data.get('titulo') ?? ''),
-        categoria: previous?.categoria ?? String(data.get('categoria') ?? ''),
-        dataValidade: typeof dataValidade === 'string' && dataValidade ? dataValidade : undefined,
-        documentoAnteriorId: previous?.id,
-      });
+      data.set('funcionarioId', uploadEmployee);
+      if (!data.get('dataValidade')) data.delete('dataValidade');
+      if (previous) {
+        data.set('documentoAnteriorId', String(previous.id));
+        data.set('titulo', previous.titulo);
+        data.set('categoria', previous.categoria);
+      }
+      await api('/documentos', { method: 'POST', body: data });
       setUploading(false);
       setNotice('Documento privado salvo. As versões anteriores foram preservadas.');
       setPage(0);
@@ -156,7 +188,12 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
     setBusy(true);
     setError('');
     try {
-      const blob = await dossier.download(doc.id);
+      const blob = await requestApi<Blob>(
+        `/v1/workspace/rh/documentos/${doc.id}/arquivo`,
+        {},
+        45000,
+        'blob',
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -176,7 +213,10 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
     setBusy(true);
     setError('');
     try {
-      await dossier.archive(doc.id, !doc.arquivado, doc.versao);
+      await api(`/documentos/${doc.id}/arquivo-status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ arquivado: !doc.arquivado, versao: doc.versao }),
+      });
       setNotice(
         doc.arquivado
           ? 'Documento reativado.'
@@ -211,7 +251,7 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
       <div className="rh-filters">
         <label>
           <span>Funcionário do dossiê</span>
-          <RhSelect lookup={lookup}
+          <RhSelect
             field={{
               name: 'funcionarioId',
               label: 'Funcionário do dossiê',
@@ -272,7 +312,7 @@ export function RhDossie({ mode, dossier, lookup }: { mode: DossierMode; dossier
           <div className="rh-fields">
             <label>
               <span>Funcionário do documento</span>
-              <RhSelect lookup={lookup}
+              <RhSelect
                 field={{
                   name: 'funcionarioId',
                   label: 'Funcionário do documento',

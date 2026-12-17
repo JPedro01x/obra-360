@@ -1,15 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, FilePlus2, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import type { InvoiceDetail, InvoiceOptionResource, InvoicePort, Option, Page } from '../application/invoices/InvoicePort';
-import { estimateInvoiceTotal, prepareInvoice, type DraftLine } from '../application/invoices/invoiceDraft';
+import { requestApi } from '../services/http';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
 import { localCalendarDate } from '../utils/planningDates';
 
+type Option = { id: number; nome: string };
+type DraftLine = { draftId: string; itemEstoqueId: string; quantidade: string; valorUnitario: string };
+type Invoice = {
+  id: number; chaveNfe: string; numero: string; fornecedor: string; dataEmissao: string;
+  valorTotal: number; status: 'PENDENTE_CONFERENCIA' | 'ENTRADA_REGISTRADA' | 'CANCELADA';
+  quantidadeItens: number; criadoEm: string;
+};
+type InvoiceDetail = {
+  documento: Invoice;
+  itens: { itemEstoqueId: number; sku: string; nome: string; unidadeMedida: string; quantidade: number; valorUnitario: number; valorTotal: number }[];
+  eventos: { tipo: string; observacao: string; usuario: string; criadoEm: string }[];
+};
+type Page = { items: Invoice[]; total: number; page: number; size: number };
 
+const endpoint = '/v1/workspace/notas-fiscais';
 const currency = (value: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(value);
 const newDraftLine = (): DraftLine => ({ draftId: crypto.randomUUID(), itemEstoqueId: '', quantidade: '1', valorUnitario: '0' });
 
-export function NfeManagementWorkspace({ role, invoices }: { role: string; invoices: InvoicePort }) {
+export function NfeManagementWorkspace({ role }: { role: string }) {
   const workspaceRevision = useWorkspaceRefresh();
   const [page, setPage] = useState<Page | null>(null);
   const [pageNumber, setPageNumber] = useState(0);
@@ -28,20 +41,24 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
   const [saving, setSaving] = useState(false);
   const mayRegister = ['SUPER_ADMIN', 'GERENTE_OBRA', 'FINANCEIRO', 'ALMOXARIFE'].includes(role);
   const mayMoveStock = ['SUPER_ADMIN', 'GERENTE_OBRA', 'ALMOXARIFE'].includes(role);
-  const invoiceTotal = useMemo(() => estimateInvoiceTotal(lines), [lines]);
+  const invoiceTotal = useMemo(() => lines.reduce((sum, line) => {
+    const quantity = Number(line.quantidade);
+    const unit = Number(line.valorUnitario);
+    return sum + (Number.isFinite(quantity) && Number.isFinite(unit) ? Math.round(quantity * unit * 100) / 100 : 0);
+  }, 0), [lines]);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
-      const data = await invoices.list(pageNumber, query.trim(), signal);
-      if (!signal?.aborted) setPage(data);
+      const data = await requestApi<Page>(`${endpoint}?page=${pageNumber}&size=25&q=${encodeURIComponent(query.trim())}`, { signal });
+      setPage(data);
     } catch (e) {
       if (!signal?.aborted) setError(e instanceof Error ? e.message : 'Não foi possível carregar as notas.');
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [invoices, pageNumber, query, workspaceRevision]);
+  }, [pageNumber, query, workspaceRevision]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,12 +75,21 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
     if (saving) return;
     setError('');
     setNotice('');
+    const cleanKey = nfeKey.replace(/\D/g, '');
+    if (cleanKey.length !== 44) { setError('A chave da NF-e deve conter 44 dígitos.'); return; }
+    if (lines.some((line) => !line.itemEstoqueId || Number(line.quantidade) <= 0 || Number(line.valorUnitario) < 0)) {
+      setError('Complete cada linha com material, quantidade positiva e preço unitário válido.'); return;
+    }
+    const ids = lines.map((line) => line.itemEstoqueId);
+    if (new Set(ids).size !== ids.length) { setError('O mesmo material não pode aparecer em duas linhas. Some as quantidades em uma linha.'); return; }
     setSaving(true);
     try {
-      await invoices.create(prepareInvoice({
-        chaveNfe: nfeKey, fornecedorId: Number(supplierId), numero: number,
-        dataEmissao: issueDate, valorTotal: declaredTotal,
-      }, lines));
+      await requestApi<Invoice>(endpoint, { method: 'POST', body: JSON.stringify({
+        chaveNfe: cleanKey, fornecedorId: Number(supplierId), numero: number.trim(), dataEmissao: issueDate,
+        valorTotal: declaredTotal, itens: lines.map((line) => ({
+          itemEstoqueId: Number(line.itemEstoqueId), quantidade: line.quantidade, valorUnitario: line.valorUnitario,
+        })),
+      }) });
       setOpen(false); setNfeKey(''); setNumber(''); setSupplierId(''); setDeclaredTotal('');
       setLines([newDraftLine()]); setPageNumber(0);
       setNotice('NF-e registrada no banco como pendente de conferência. Nenhum saldo de estoque foi alterado.');
@@ -74,7 +100,7 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
 
   async function showDetails(id: number) {
     setError('');
-    try { setDetails(await invoices.detail(id)); }
+    try { setDetails(await requestApi<InvoiceDetail>(`${endpoint}/${id}`)); }
     catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível consultar os detalhes.'); }
   }
 
@@ -82,7 +108,7 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
     if (!window.confirm('Registrar a entrada dos itens no estoque da empresa? Esta ação atualiza os saldos e não pode ser repetida.')) return;
     setError(''); setNotice(''); setSaving(true);
     try {
-      await invoices.registerStock(id);
+      await requestApi<Invoice>(`${endpoint}/${id}/registrar-entrada`, { method: 'POST' });
       setNotice('Entrada de estoque registrada e auditada. Isso não confirma autorização fiscal da NF-e.');
       if (details?.documento.id === id) await showDetails(id);
       await load();
@@ -95,7 +121,7 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
     if (reason === null) return;
     setError(''); setNotice(''); setSaving(true);
     try {
-      await invoices.cancel(id, reason);
+      await requestApi<Invoice>(`${endpoint}/${id}/cancelar`, { method: 'POST', body: JSON.stringify({ justificativa: reason }) });
       setNotice('NF-e pendente cancelada com justificativa; o registro e seu histórico foram preservados.');
       if (details?.documento.id === id) await showDetails(id);
       await load();
@@ -116,7 +142,7 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
     {open && mayRegister && <form className="ws-service-panel nfe-form" onSubmit={createInvoice}>
       <h2>Dados informados manualmente</h2>
       <div className="ws-form-grid">
-        <OptionPicker invoices={invoices} label="Fornecedor cadastrado" resource="fornecedores" value={supplierId} onChange={setSupplierId} />
+        <OptionPicker label="Fornecedor cadastrado" resource="fornecedores" value={supplierId} onChange={setSupplierId} />
         <label>Número da NF-e<input required maxLength={30} value={number} onChange={(e) => setNumber(e.target.value)} /></label>
         <label>Data de emissão<input type="date" required max={localCalendarDate()} value={issueDate} onChange={(e) => setIssueDate(e.target.value)} /></label>
         <label>Valor total informado na NF-e (R$)<input type="number" min="0.01" step="0.01" required value={declaredTotal} onChange={(e) => setDeclaredTotal(e.target.value)} /></label>
@@ -124,7 +150,7 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
       </div>
       <h3>Itens informados</h3>
       {lines.map((line) => <div className="ws-form-grid nfe-line" key={line.draftId}>
-        <OptionPicker invoices={invoices} label="Material" resource="estoque" value={line.itemEstoqueId} onChange={(id) => updateLine(line.draftId, 'itemEstoqueId', id)} />
+        <OptionPicker label="Material" resource="estoque" value={line.itemEstoqueId} onChange={(id) => updateLine(line.draftId, 'itemEstoqueId', id)} />
         <label>Quantidade<input type="number" min="0.0001" step="0.0001" required value={line.quantidade} onChange={(e) => updateLine(line.draftId, 'quantidade', e.target.value)} /></label>
         <label>Preço unitário (R$)<input type="number" min="0" step="0.01" required value={line.valorUnitario} onChange={(e) => updateLine(line.draftId, 'valorUnitario', e.target.value)} /></label>
         <button type="button" className="ws-icon-button" aria-label="Remover item" disabled={lines.length === 1} onClick={() => setLines((current) => current.filter((item) => item.draftId !== line.draftId))}><Trash2 size={17} /></button>
@@ -140,8 +166,8 @@ export function NfeManagementWorkspace({ role, invoices }: { role: string; invoi
   </section>;
 }
 
-function OptionPicker({ label, resource, value, onChange, invoices }: {
-  label: string; resource: InvoiceOptionResource; invoices: InvoicePort; value: string; onChange: (id: string) => void;
+function OptionPicker({ label, resource, value, onChange }: {
+  label: string; resource: 'fornecedores' | 'estoque'; value: string; onChange: (id: string) => void;
 }) {
   const [search, setSearch] = useState('');
   const [options, setOptions] = useState<Option[]>([]);
@@ -151,13 +177,13 @@ function OptionPicker({ label, resource, value, onChange, invoices }: {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true); setError('');
-      invoices.options(resource, search.trim(), controller.signal)
-        .then((result) => { if (!controller.signal.aborted) setOptions(result); })
+      requestApi<Option[]>(`/v1/workspace/opcoes/${resource}?q=${encodeURIComponent(search.trim())}`, { signal: controller.signal })
+        .then(setOptions)
         .catch((e) => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'Busca indisponível.'); })
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [invoices, resource, search]);
+  }, [resource, search]);
   return <label>{label}<input type="search" value={search}
     onChange={(event) => { setSearch(event.target.value); onChange(''); }}
     placeholder={loading ? 'Buscando…' : 'Digite para pesquisar na empresa'} autoComplete="off" />

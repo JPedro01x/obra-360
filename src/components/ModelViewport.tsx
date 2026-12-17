@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
-import type { ElementTransform } from '../domain/bim/modelTransform';
+import type { ElementTransform } from '../services/modelTransform';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { anchor, ModelDocument, ModelElement, opening, wallCells } from '../domain/bim/modelGeometry';
+import { anchor, ModelDocument, ModelElement, opening, wallCells } from '../services/modelGeometry';
 import { useAppearance } from './Appearance';
 
 export function ModelViewport({
@@ -14,6 +14,8 @@ export function ModelViewport({
   selected,
   onSelect,
   fit,
+  emptyState,
+  onOpenPlanConversion,
   writable = false,
   snap = 0.1,
   onTransform,
@@ -24,6 +26,8 @@ export function ModelViewport({
   selected: string[];
   onSelect: (id: string, extend: boolean) => void;
   fit: number;
+  emptyState?: string;
+  onOpenPlanConversion?: () => void;
   writable?: boolean;
   snap?: number;
   onTransform?: (id: string, change: ElementTransform) => boolean;
@@ -445,6 +449,17 @@ export function ModelViewport({
         </div>
       )}
       <div ref={host} className="model-three-canvas" />
+      {emptyState && (
+        <div className="model-three-empty" role="status">
+          <strong>O modelo 3D ainda está vazio</strong>
+          <span>{emptyState}</span>
+          {onOpenPlanConversion && (
+            <button type="button" className="ws-secondary" onClick={onOpenPlanConversion}>
+              Continuar conversão da planta
+            </button>
+          )}
+        </div>
+      )}
       {error && (
         <div role="alert" className="model-webgl-error">
           {error}

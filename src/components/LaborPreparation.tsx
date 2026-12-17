@@ -1,18 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import type { LaborPreparationPort, LaborPreparationStatus } from '../application/hr/LaborPreparationPort';
-import type { HrOptionsPort } from '../application/hr/HrOptionsPort';
+import { requestApi } from '../services/http';
 import { RhSelect } from './RhSelect';
 import { useWorkspaceRefresh } from '../hooks/useWorkspaceRefresh';
-export function LaborPreparation({ labor, lookup }: { labor: LaborPreparationPort; lookup: HrOptionsPort }) {
+export function LaborPreparation() {
   const workspaceRevision = useWorkspaceRefresh();
-  const [data, setData] = useState<LaborPreparationStatus | null>(null);
+  const [data, setData] = useState<{
+    calculosLegaisAtivos: boolean;
+    envioEsocialAtivo: boolean;
+    funcionariosAtivos: number;
+    preRequisitos: string[];
+    observacao: string;
+  } | null>(null);
   const [id, setId] = useState(''),
     [confirmation, setConfirmation] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
   useEffect(() => {
     const c = new AbortController();
-    labor.status(c.signal)
+    requestApi<NonNullable<typeof data>>('/v1/workspace/rh/trabalhista/preparacao', {
+      signal: c.signal,
+    })
       .then((status) => {
         if (!c.signal.aborted) setData(status);
       })
@@ -20,14 +27,22 @@ export function LaborPreparation({ labor, lookup }: { labor: LaborPreparationPor
         if (!c.signal.aborted) setError(e.message);
       });
     return () => c.abort();
-  }, [labor, workspaceRevision]);
+  }, [workspaceRevision]);
   async function download(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const blob = await labor.exportPayroll(Number(id), confirmation);
+      const blob = await requestApi<Blob>(
+        '/v1/workspace/rh/trabalhista/exportar-folha',
+        {
+          method: 'POST',
+          body: JSON.stringify({ folhaId: Number(id), confirmacao: confirmation }),
+        },
+        30000,
+        'blob',
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -63,7 +78,7 @@ export function LaborPreparation({ labor, lookup }: { labor: LaborPreparationPor
           </ul>
           <h3>Exportar lançamentos fechados para conferência</h3>
           <form onSubmit={download}>
-            <RhSelect lookup={lookup}
+            <RhSelect
               field={{ name: 'folhaId', label: 'Folha para contabilidade', source: 'folhas' }}
               value={id}
               onChange={setId}

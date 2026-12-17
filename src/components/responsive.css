@@ -347,58 +347,8 @@
     min-width: 0;
   }
   .ws-row-actions > button {
-    flex: 0 1 auto;
-    min-width: 0;
-    white-space: normal;
+    flex: 1 1 120px;
   }
-  .ws-table-scroll { overflow: visible; }
-  .ws table { display: block; width: 100%; min-width: 0; white-space: normal; }
-  .ws thead { display: none; }
-  .ws tbody { display: grid; gap: 12px; padding: 12px; }
-  .ws tbody tr {
-    display: block;
-    min-width: 0;
-    overflow: hidden;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-  }
-  .ws tbody td,
-  .ws tbody td.ws-cell-title {
-    display: grid;
-    grid-template-columns: minmax(90px, 34%) minmax(0, 1fr);
-    align-items: start;
-    gap: 10px;
-    min-width: 0;
-    max-width: none;
-    padding: 11px 12px;
-    border-bottom: 1px solid var(--line);
-    overflow-wrap: anywhere;
-  }
-  .ws tbody td::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .ws tbody td:last-child {
-    display: block;
-    padding: 12px;
-    border-bottom: 0;
-  }
-  .ws tbody td:last-child::before {
-    content: attr(data-label);
-    display: block;
-    margin-bottom: 8px;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 600;
-  }
-  .ws-row-actions { min-width: 0; gap: 7px; }
-  .ws-row-actions > button { flex: 1 1 128px; min-height: 40px; }
-  .ws-table-footer { padding: 12px; }
-  .ws-breadcrumb { flex-wrap: wrap; gap: 7px; margin-bottom: 17px; }
-  .ws-back-button { min-height: 42px; }
   .model-canvases.view-split {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -438,4 +388,3 @@
     min-height: 44px;
   }
 }
-

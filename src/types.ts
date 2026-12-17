@@ -153,15 +153,6 @@ export interface BuildingElement {
   lastUpdatedBy: string;
   lastUpdatedAt: string;
   position?: [number, number, number];
-  geometry3d?: {
-    width: number;
-    height: number;
-    depth: number;
-    rotationY: number;
-    positionsBase64?: string;
-    indicesBase64?: string;
-    color?: string;
-  };
 }
 
 export interface StockItem {

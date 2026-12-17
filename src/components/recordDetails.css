@@ -80,6 +80,29 @@
   align-items: center;
   margin: 14px 0;
 }
+.ws-detail-edit {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin: 18px 0;
+}
+.ws-detail-edit h3 { margin: 0 0 14px; }
+.ws-detail-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 14px;
+}
+.ws-detail-edit-grid label { display: grid; gap: 6px; min-width: 0; }
+.ws-detail-edit-grid input,
+.ws-detail-edit-grid select {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--ink);
+  background: var(--surface);
+}
 .ws-record-link {
   color: inherit;
   text-align: left;

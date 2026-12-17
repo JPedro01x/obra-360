@@ -1,5 +1,7 @@
 package br.com.obra360.infrastructure.web.controller;
 import br.com.obra360.application.service.*;
+import br.com.obra360.application.usecase.ConsultarResumoFinanceiroProjeto;
+import br.com.obra360.infrastructure.web.dto.ResumoFinanceiroProjetoResponse;
 import br.com.obra360.domain.entity.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -17,14 +19,17 @@ import java.util.*;
 @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','INCORPORADOR','AUDITOR','ALMOXARIFE')")
 public class GestaoFinanceiraController {
  private final FinanceiroObraService finance;private final PedidoMateriaisService orders;
- public GestaoFinanceiraController(FinanceiroObraService finance,PedidoMateriaisService orders){this.finance=finance;this.orders=orders;}
+ private final ConsultarResumoFinanceiroProjeto resumoFinanceiro;
+ public GestaoFinanceiraController(FinanceiroObraService finance,PedidoMateriaisService orders,ConsultarResumoFinanceiroProjeto resumoFinanceiro){this.finance=finance;this.orders=orders;this.resumoFinanceiro=resumoFinanceiro;}
  private Long actor(Authentication a){return Long.valueOf(a.getName());}
  @GetMapping("/registros/{resource}") public Map<String,Object> list(@PathVariable String resource,@RequestParam(required=false) Long projetoObraId,@RequestParam(defaultValue="0") int page,Authentication a){
   if(!resource.equals("pedidos")&&a.getAuthorities().stream().anyMatch(r->r.getAuthority().equals("ROLE_ALMOXARIFE")))throw new ResponseStatusException(HttpStatus.FORBIDDEN);
   return finance.list(resource,projetoObraId,page);
  }
  @GetMapping("/resumo/{project}") @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','FINANCEIRO','INCORPORADOR','AUDITOR')")
- public Map<String,Object> summary(@PathVariable Long project){return finance.summary(project);}
+ public ResumoFinanceiroProjetoResponse summary(@PathVariable Long project){
+  return ResumoFinanceiroProjetoResponse.from(resumoFinanceiro.executar(project));
+ }
  @PostMapping("/orcamentos") @ResponseStatus(HttpStatus.CREATED) @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','INCORPORADOR')")
  public OrcamentoObraEntity budget(@Valid @RequestBody Budget r,Authentication a){return finance.budget(r.projetoObraId(),r.valorAprovado(),r.justificativa(),actor(a));}
  @PostMapping("/orcamentos/{id}/aprovar") @PreAuthorize("hasAnyRole('SUPER_ADMIN','GERENTE_OBRA','INCORPORADOR')")

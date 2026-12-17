@@ -1,32 +1,40 @@
 package br.com.obra360.application.usecase;
 
+import br.com.obra360.application.exception.DocumentoArquivoIndisponivelException;
 import br.com.obra360.application.exception.DocumentoOperacionalNaoEncontradoException;
-import br.com.obra360.application.port.out.DocumentStoragePort;
-import br.com.obra360.application.port.out.DocumentoOperacionalPort;
+import br.com.obra360.application.exception.IntegridadeDocumentoDivergenteException;
+import br.com.obra360.application.model.ArquivoDocumentoProjeto;
+import br.com.obra360.application.port.out.BaixarDocumentoProjetoPort;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
-public record BaixarDocumentoProjeto(DocumentoOperacionalPort documentos, DocumentStoragePort storage) {
-    public Arquivo executar(long empresaId, long id) throws IOException {
-        var documento = documentos.buscar(empresaId, id)
-            .orElseThrow(DocumentoOperacionalNaoEncontradoException::new);
-        String chave = documento.urlArmazenamento();
-        if (chave == null || !chave.matches("(s3:)?[0-9a-fA-F-]{36}")) {
-            throw new DocumentoOperacionalNaoEncontradoException();
+public final class BaixarDocumentoProjeto {
+    private final BaixarDocumentoProjetoPort documentos;
+
+    public BaixarDocumentoProjeto(BaixarDocumentoProjetoPort documentos) {
+        this.documentos = documentos;
+    }
+
+    public ArquivoDocumentoProjeto executar(long empresaId, long documentoId) throws IOException {
+        var documento = documentos.buscar(empresaId, documentoId);
+        if (documento.chave() == null || !documento.chave().matches("(s3:)?[0-9a-fA-F-]{36}")) {
+            throw new DocumentoArquivoIndisponivelException();
         }
+
         byte[] conteudo;
         try {
-            conteudo = storage.read(chave);
+            conteudo = documentos.ler(documento.chave());
         } catch (NoSuchFileException ex) {
-            throw new DocumentoOperacionalNaoEncontradoException();
+            throw new DocumentoArquivoIndisponivelException();
         }
-        if (!sha256(conteudo).equalsIgnoreCase(documento.hashArquivoSha256())) {
-            throw new IntegridadeDivergente();
+        String hashReal = sha256(conteudo);
+        if (documento.hashSha256() == null || !hashReal.equalsIgnoreCase(documento.hashSha256())) {
+            throw new IntegridadeDocumentoDivergenteException();
         }
-        return new Arquivo(documento.nomeArquivo(), conteudo);
+        return new ArquivoDocumentoProjeto(documento.nomeArquivo(), conteudo);
     }
 
     private static String sha256(byte[] conteudo) {
@@ -36,7 +44,4 @@ public record BaixarDocumentoProjeto(DocumentoOperacionalPort documentos, Docume
             throw new IllegalStateException("SHA-256 indisponível.", ex);
         }
     }
-
-    public record Arquivo(String nome, byte[] conteudo) {}
-    public static final class IntegridadeDivergente extends RuntimeException {}
 }

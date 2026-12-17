@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandMark } from './BrandMark';
 import { ShieldCheck, Sparkles } from 'lucide-react';
 import './access.css';
 
@@ -84,7 +85,7 @@ export function AccessLayout({
       <div className="access-grid">
         <section className="access-card access-identity" aria-label="Escolha de nível de usuário">
           <div className="access-brand">
-            <span>360</span>
+            <BrandMark />
             <div>
               <h1>Obra360</h1>
               <p>Plataforma B2B/B2C da Construção & Imóveis</p>

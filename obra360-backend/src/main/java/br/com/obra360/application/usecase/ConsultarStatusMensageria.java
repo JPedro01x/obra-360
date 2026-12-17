@@ -1,19 +1,26 @@
 package br.com.obra360.application.usecase;
 
+import br.com.obra360.application.model.StatusMensageria;
 import br.com.obra360.application.port.out.MensageriaStatusPort;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.Objects;
 
-public class ConsultarStatusMensageria {
-    public record Status(boolean habilitada, long pendentesPublicacao, long aguardandoProcessamento,
-            long processados, long falhasConsumo, long atrasados, boolean requerAtencao) {}
-    private final MensageriaStatusPort port;
+public final class ConsultarStatusMensageria {
+    private final MensageriaStatusPort statusPort;
+    private final Clock clock;
 
-    public ConsultarStatusMensageria(MensageriaStatusPort port) { this.port = port; }
+    public ConsultarStatusMensageria(MensageriaStatusPort statusPort, Clock clock) {
+        this.statusPort = Objects.requireNonNull(statusPort);
+        this.clock = Objects.requireNonNull(clock);
+    }
 
-    public Status consultar(Long empresaId, boolean habilitada) {
-        var counts = port.consultar(empresaId);
-        boolean attention = counts.falhasConsumo() > 0 || counts.atrasados() > 0
-                || (!habilitada && counts.pendentesPublicacao() + counts.aguardandoProcessamento() > 0);
-        return new Status(habilitada, counts.pendentesPublicacao(), counts.aguardandoProcessamento(),
-                counts.processados(), counts.falhasConsumo(), counts.atrasados(), attention);
+    public StatusMensageria executar(Long empresaId, boolean habilitada) {
+        if (empresaId == null || empresaId <= 0) throw new IllegalArgumentException("Empresa inválida.");
+        var metricas = statusPort.consultar(empresaId, OffsetDateTime.now(clock).minusMinutes(5));
+        boolean atencao = metricas.falhasConsumo() > 0 || metricas.atrasados() > 0 ||
+            (!habilitada && metricas.pendentesPublicacao() + metricas.aguardandoProcessamento() > 0);
+        return new StatusMensageria(habilitada, metricas.pendentesPublicacao(), metricas.aguardandoProcessamento(),
+            metricas.processados(), metricas.falhasConsumo(), metricas.atrasados(), atencao);
     }
 }

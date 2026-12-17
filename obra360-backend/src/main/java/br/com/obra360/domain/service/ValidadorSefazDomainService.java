@@ -1,5 +1,6 @@
 package br.com.obra360.domain.service;
 
+
 /**
  * Serviço de Domínio responsável por executar a validação matemática do Dígito Verificador (DV)
  * de Chaves de Acesso de Nota Fiscal Eletrônica (NFe) com 44 dígitos utilizando o Algoritmo Módulo 11 da SEFAZ.

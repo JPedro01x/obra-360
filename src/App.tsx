@@ -17,7 +17,6 @@ import {
   getDefaultElementsForProject
 } from './data/mockData';
 import { api } from './services/api';
-import { documentManagerApi } from './services/documentManagerApi';
 import { eventBus } from './services/eventBus';
 import { SidebarNav } from './components/SidebarNav';
 import { TopHeaderBar } from './components/TopHeaderBar';
@@ -26,6 +25,7 @@ import { ProjectSelectorHeader } from './components/ProjectSelectorHeader';
 import { ExecutiveDashboard } from './components/ExecutiveDashboard';
 import { LoginView } from './components/LoginView';
 import { ToastNotifier } from './components/ToastNotifier';
+import './components/legacy-responsive.css';
 
 // LAZY LOADING (Code-Splitting de Telas Pesadas)
 const BimViewer3D = React.lazy(() => import('./components/BimViewer3D').then(m => ({ default: m.BimViewer3D })));
@@ -63,6 +63,7 @@ export function App() {
 
   // Sidebar Collapsed State
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   // Toast notifications state
   const [toasts, setToasts] = useState<ToastNotification[]>([]);
@@ -265,11 +266,29 @@ export function App() {
 
   // Theme state persisted in localStorage
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('obra360_theme');
-    return (saved === 'light' || saved === 'dark') ? saved : 'dark';
+    const saved = localStorage.getItem('obra360_appearance') ?? localStorage.getItem('obra360_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+    if (saved === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches) return 'light';
+    return 'dark';
   });
 
   const isDark = theme === 'dark';
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.obraTheme = theme;
+    root.style.colorScheme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    const syncTheme = (event: StorageEvent) => {
+      if (event.key !== 'obra360_appearance' && event.key !== 'obra360_theme') return;
+      const stored = event.newValue;
+      setTheme(stored === 'light' || (stored === 'system' && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark');
+    };
+    window.addEventListener('storage', syncTheme);
+    return () => window.removeEventListener('storage', syncTheme);
+  }, []);
 
   // STRICT RBAC TAB VISIBILITY GUARDS PER ROLE (14 ROLES)
   const isSuperAdmin = currentRole === 'SUPER_ADMIN';
@@ -348,6 +367,7 @@ export function App() {
     const nextTheme = theme === 'dark' ? 'light' : 'dark';
     setTheme(nextTheme);
     localStorage.setItem('obra360_theme', nextTheme);
+    localStorage.setItem('obra360_appearance', nextTheme);
     addToast('info', 'Tema Alterado', `Modo ${nextTheme === 'dark' ? 'Escuro' : 'Claro'} ativado com sucesso.`);
   };
 
@@ -481,6 +501,21 @@ export function App() {
     addToast('warning', 'Elemento 3D Removido', `${target.name} foi removido do modelo.`);
   };
 
+  const handleImportFloorPlan = (presetName: string) => {
+    const generated: BuildingElement[] = [
+      { id: `${activeProject.id}-ELEM-001`, projectId: activeProject.id, name: 'Sapata & Radier de Concreto (Planta 2D)', category: 'Fundação', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 1, materialUsed: 'Concreto Fck 30MPa', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] },
+      { id: `${activeProject.id}-ELEM-002`, projectId: activeProject.id, name: 'Vigas Baldrame Impermeabilizadas', category: 'Fundação', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 2, materialUsed: 'Tinta Asfáltica', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] },
+      { id: `${activeProject.id}-ELEM-003`, projectId: activeProject.id, name: 'Pilares Estruturais Mapeados (2D)', category: 'Estrutura', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 3, materialUsed: 'Concreto Fck 30MPa', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] },
+      { id: `${activeProject.id}-ELEM-004`, projectId: activeProject.id, name: 'Laje Térreo Extraída da Planta', category: 'Estrutura', status: 'CONCLUIDO', progressPercent: 100, assignedWeek: 4, materialUsed: 'Laje Pré-Moldada H12', lastUpdatedBy: 'AI Parser', lastUpdatedAt: 'Agora', position: [0, 0, 0] }
+    ];
+
+    setElements(generated);
+    try {
+      localStorage.setItem(`obra360_3d_elements_${activeProject.id}`, JSON.stringify(generated));
+    } catch {}
+    addToast('success', 'Modelo 3D Gerado por IA', `Planta "${presetName}" convertida com sucesso para o projeto "${activeProject.name}".`);
+  };
+
   const handleResetModel = (newElements: BuildingElement[], title: string = 'Modelo 3D Atualizado') => {
     setElements(newElements);
     try {
@@ -544,7 +579,7 @@ export function App() {
   }
 
   return (
-    <div className={`min-h-screen flex font-['Plus_Jakarta_Sans',sans-serif] transition-colors ${
+    <div className={`legacy-app-shell min-h-screen flex min-w-0 font-['Plus_Jakarta_Sans',sans-serif] transition-colors ${
       isDark ? 'bg-[#0e0f12] text-zinc-100' : 'bg-slate-100 text-zinc-900'
     }`}>
       
@@ -559,6 +594,8 @@ export function App() {
         theme={theme}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+        mobileOpen={isMobileNavOpen}
+        onMobileClose={() => setIsMobileNavOpen(false)}
         canSee3dTab={canSee3dTab}
         canSeeDashboardTab={canSeeDashboardTab}
         canSeeProjetosTab={canSeeProjetosTab}
@@ -576,8 +613,16 @@ export function App() {
         activeCompany={activeCompany}
       />
 
+      <button
+        type="button"
+        className={`legacy-mobile-nav-backdrop ${isMobileNavOpen ? 'is-open' : ''}`}
+        aria-label="Fechar navegação"
+        tabIndex={isMobileNavOpen ? 0 : -1}
+        onClick={() => setIsMobileNavOpen(false)}
+      />
+
       {/* Right Main Content Panel */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-screen overflow-x-hidden">
+      <div className="legacy-app-main flex-1 flex flex-col min-w-0 min-h-screen overflow-x-hidden">
         
         {/* Top Header Bar */}
         <TopHeaderBar
@@ -591,10 +636,12 @@ export function App() {
           activeProject={activeProject}
           activeTab={activeTab}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          mobileNavOpen={isMobileNavOpen}
+          onToggleMobileNav={() => setIsMobileNavOpen((open) => !open)}
         />
 
         {/* Inner Content Workspace Container */}
-        <div className="p-4 lg:p-8 space-y-6 flex-1 max-w-7xl w-full mx-auto">
+        <div className="legacy-page-content p-4 lg:p-8 space-y-6 flex-1 max-w-7xl w-full mx-auto">
           
           {/* Async Cloud Connection & PWA Offline Status Banner */}
           <div className={`border rounded-2xl px-4 py-2 flex items-center justify-between font-mono text-xs ${
@@ -672,6 +719,7 @@ export function App() {
                       onUpdateElementPosition={handleUpdateElementPosition}
                       onAddElement={handleAddElement}
                       onDeleteElement={handleDeleteElement}
+                      onImportFloorPlan={handleImportFloorPlan}
                       onResetModel={handleResetModel}
                       onSendToast={addToast}
                     />
@@ -686,7 +734,7 @@ export function App() {
                     exit={{ opacity: 0.9, y: -4 }}
                     transition={{ duration: 0.1 }}
                   >
-                    <DocumentManagerView currentRole={currentRole} theme={theme} documentManager={documentManagerApi} onSendToast={addToast} />
+                    <DocumentManagerView currentRole={currentRole} theme={theme} onSendToast={addToast} />
                   </motion.div>
                 )}
 

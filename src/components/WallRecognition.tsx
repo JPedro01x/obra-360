@@ -2,23 +2,19 @@ import React, { useEffect, useRef, useState } from 'react';
 import { recognizeWalls } from '../services/wallRecognition';
 import { applyOpeningSuggestions, suggestOpenings } from '../services/wallRecognitionCore';
 import type { OpenPlanReference } from '../services/planReference';
-import type { ModelElement, ModelFloor } from '../domain/bim/modelGeometry';
+import type { ModelElement, ModelFloor } from '../services/modelGeometry';
 export function WallRecognition({
   reference,
   floor,
   scope,
-  autoImportKey,
-  existingWallCount,
   disabled,
   onApply,
 }: {
   reference?: OpenPlanReference;
   floor: ModelFloor;
   scope: string;
-  autoImportKey: number;
-  existingWallCount: number;
   disabled: boolean;
-  onApply: (walls: ModelElement[], replaceExisting?: boolean) => boolean;
+  onApply: (walls: ModelElement[]) => boolean;
 }) {
   const [walls, setWalls] = useState<ModelElement[]>([]),
     [selected, setSelected] = useState<string[]>([]),
@@ -40,8 +36,8 @@ export function WallRecognition({
       controller.current?.abort();
     };
   }, [reference, scope, floor.altura]);
-  async function detect(autoApply = false) {
-    if (!reference || busy || disabled) return;
+  async function detect() {
+    if (!reference?.calibrated || busy || disabled) return;
     const token = ++generation.current;
     setBusy(true);
     setError('');
@@ -50,12 +46,6 @@ export function WallRecognition({
     try {
       const result = await recognizeWalls(reference, floor, controller.current.signal);
       if (token !== generation.current) return;
-      if (autoApply && existingWallCount === 0 && result.length && onApply(result)) {
-        setWalls([]);
-        setSelected([]);
-        setChoices({});
-        return;
-      }
       setWalls(result);
       setSelected(result.map((r) => r.id));
       setChoices({});
@@ -69,22 +59,20 @@ export function WallRecognition({
       if (token === generation.current) setBusy(false);
     }
   }
-  useEffect(() => {
-    if (autoImportKey > 0 && reference && !disabled) void detect(true);
-  }, [autoImportKey, reference, disabled]);
   return (
-    <section className="model-reference-panel" aria-label="Reconhecimento assistido de paredes">
+    <section id="wall-recognition-panel" className="model-reference-panel" aria-label="Reconhecimento assistido de paredes">
       <h3>Reconhecimento assistido</h3>
       <p className="ws-help">
-        Ao importar a planta, o sistema detecta traços sólidos e cria paredes provisórias no rascunho
-        3D usando uma escala inicial estimada. Calibre uma distância conhecida para ajustar a escala
-        e gere novamente as sugestões antes de salvar. Confira e ajuste cada trecho: portas, janelas
-        e outros símbolos não são convertidos automaticamente; plantas complexas podem exigir
-        traçado manual. A imagem fica neste navegador.
+        Após calibrar a escala, o sistema sugere paredes a partir dos traços da imagem. Isso é uma
+        aproximação: confira e ajuste cada trecho sobre a planta antes de adicionar. As paredes
+        confirmadas são usadas nas vistas 2D e 3D com as mesmas posições e comprimentos; a vista 3D
+        aplica a altura do pavimento. Portas, janelas e outros símbolos não são convertidos com
+        precisão automaticamente. Fotografia inclinada ou planta complexa pode exigir traçado manual.
+        A imagem fica neste navegador.
       </p>
       <button
         className="ws-secondary"
-        disabled={disabled || busy || !reference}
+        disabled={disabled || busy || !reference?.calibrated}
         onClick={() => void detect()}
       >
         {busy ? 'Analisando referência…' : 'Sugerir paredes da planta'}
@@ -96,12 +84,7 @@ export function WallRecognition({
       )}
       {walls.length > 0 && reference && (
         <>
-          <p>
-            {walls.length} sugestões identificadas.
-            {existingWallCount > 0
-              ? ` O modelo já tem ${existingWallCount} paredes; revise a sobreposição com a planta e escolha como aplicar.`
-              : ' Confira o alinhamento com a planta antes de salvar.'}
-          </p>
+          <p>{walls.length} sugestões. Escolha as paredes que deseja adicionar ao rascunho.</p>
           <svg
             role="img"
             aria-label="Prévia das paredes sugeridas"
@@ -199,7 +182,6 @@ export function WallRecognition({
                       walls.filter((w) => selected.includes(w.id)),
                       choices,
                     ),
-                    false,
                   )
                 ) {
                   setWalls([]);
@@ -211,35 +193,8 @@ export function WallRecognition({
               }
             }}
           >
-            Adicionar paredes selecionadas ao modelo
+            Adicionar paredes selecionadas ao rascunho
           </button>
-          {existingWallCount > 0 && (
-            <button
-              className="ws-primary"
-              disabled={disabled || busy || selected.length === 0}
-              onClick={() => {
-                try {
-                  if (
-                    onApply(
-                      applyOpeningSuggestions(
-                        walls.filter((w) => selected.includes(w.id)),
-                        choices,
-                      ),
-                      true,
-                    )
-                  ) {
-                    setWalls([]);
-                    setSelected([]);
-                    setChoices({});
-                  }
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
-            >
-              Substituir paredes e aberturas existentes
-            </button>
-          )}
           <button
             className="ws-secondary"
             onClick={() => {

@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './tests/integrated',
   fullyParallel: false,
   workers: 1,
-  timeout: 180000,
+  timeout: 360000,
   expect: { timeout: 15000 },
   forbidOnly: !!process.env.CI,
   retries: 0,

@@ -1,6 +1,6 @@
 package br.com.obra360.application.service;
-import br.com.obra360.infrastructure.storage.DocumentStorage;
 
+import br.com.obra360.infrastructure.storage.ArquivoPrivadoLocalAdapter;
 import br.com.obra360.domain.entity.ExportacaoJobEntity;
 import jakarta.persistence.*;
 import org.junit.jupiter.api.*;
@@ -19,7 +19,7 @@ class ExportacaoRecuperavelTest {
  @SuppressWarnings("unchecked") TypedQuery<ExportacaoJobEntity> jobs(List<ExportacaoJobEntity> rows){
   var query=(TypedQuery<ExportacaoJobEntity>)mock(TypedQuery.class);when(em.createQuery(anyString(),eq(ExportacaoJobEntity.class))).thenReturn(query);when(query.setParameter(anyString(),any())).thenReturn(query);when(query.setMaxResults(anyInt())).thenReturn(query);when(query.getResultList()).thenReturn(rows);return query;
  }
- ExportacaoAsyncService service(){return new ExportacaoAsyncService(em,manager,new DocumentStorage(directory.toString()),exporter);}
+ ExportacaoAsyncService service(){return new ExportacaoAsyncService(em,manager,new ArquivoPrivadoLocalAdapter(directory.toString()),exporter);}
  @Test void restartKeepsQueuedJobDurable() throws Exception {
   var job=new ExportacaoJobEntity();job.setId(UUID.randomUUID().toString());job.setSituacao("FILA");job.setExpiraEm(OffsetDateTime.now().plusHours(1));jobs(List.of(job));
   var service=service();try{service.recover();assertEquals("FILA",job.getSituacao());}finally{service.stop();}
